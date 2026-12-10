@@ -84,6 +84,48 @@ def make_title_card(title: str, subtitle: str, bullets: list[str] | None = None)
     return np.asarray(img)
 
 
+def make_interlude_card(heading: str, lines: list[str]) -> np.ndarray:
+    """Create a centered 1280x720 dark-navy transition card with guaranteed safe margins."""
+    img = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 26, 48))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, VIDEO_W, 10], fill=(46, 134, 222))
+    draw.rectangle([0, VIDEO_H - 10, VIDEO_W, VIDEO_H], fill=(46, 134, 222))
+
+    f_head = load_font(38, bold=True)
+    f_line = load_font(28, bold=False)
+    f_foot = load_font(18, bold=False)
+
+    draw.text((VIDEO_W // 2, 210), heading, fill=(130, 195, 255), font=f_head, anchor="mm")
+    draw.line([(180, 258), (VIDEO_W - 180, 258)], fill=(72, 160, 240), width=3)
+
+    y = 325
+    f_sub = load_font(20, bold=False)
+    for ln in lines:
+        if "_{" in ln:
+            # Render segment with genuine lowered subscript cleanly
+            parts = ln.split("_{", 1)
+            sub_txt, tail = parts[1].split("}", 1)
+            w1 = draw.textlength(parts[0], font=f_line)
+            w2 = draw.textlength(sub_txt, font=f_sub)
+            w3 = draw.textlength(tail, font=f_line)
+            x0 = (VIDEO_W - (w1 + w2 + w3)) / 2.0
+            draw.text((x0, y), parts[0], fill=(245, 248, 255), font=f_line, anchor="lm")
+            draw.text((x0 + w1, y + 7), sub_txt, fill=(245, 248, 255), font=f_sub, anchor="lm")
+            draw.text((x0 + w1 + w2, y), tail, fill=(245, 248, 255), font=f_line, anchor="lm")
+        else:
+            draw.text((VIDEO_W // 2, y), ln, fill=(245, 248, 255), font=f_line, anchor="mm")
+        y += 52
+
+    draw.text(
+        (VIDEO_W // 2, VIDEO_H - 50),
+        "МАИ, Институт №8, кафедра 806  |  Проект ВАРКТ «Луна-2»",
+        fill=(145, 175, 210),
+        font=f_foot,
+        anchor="mm",
+    )
+    return np.asarray(img)
+
+
 def fit_image_with_banner(
     img_path: pathlib.Path, banner_text: str, dark_bg: bool = True
 ) -> np.ndarray:
@@ -181,19 +223,33 @@ def main() -> None:
             "circularize": "Этап 3. Округление опорной орбиты Кербина (~85 × 85 км)",
             "map_tli": "Этап 4. Расчёт узла отлёта к Муне (TLI) на карте орбит KSP",
             "tli_block_e": "Этап 5. Разгон 3-й ступени «Блок Е» (LV-909 Terrier) к Муне",
-            "mun_approach": "Этап 6. Отделение сферической АМС «Луна-2» и подлёт к Муне",
+            "mun_approach": "Этап 7. Финальное сближение и прямое соударение с поверхностью Муны",
             "mun_descent": "Этап 7. Финальное сближение и прямое соударение с поверхностью Муны",
         }
         milestone_substitutes = {
             "map_tli": (project_dir / "screenshots" / "stage_07_map_tli_trajectory.png", 2.8),
-            "mun_approach": (project_dir / "screenshots" / "stage_08_mun_approach.png", 2.2),
         }
+
+        t_tr_str = f"{imp.get('transfer_time_hours', 23.78):.2f}".replace(".", ",")
+        v_inf_str = f"{imp.get('v_inf_measured_ms', 276.4):.1f}".replace(".", ",")
+        card_transfer = make_interlude_card(
+            "Этап 6. Перелёт к Муне и отделение АМС «Луна-2»",
+            [
+                f"Перелёт к Муне: {t_tr_str} ч (1,5 витка),",
+                f"вход в СОИ Муны (v_{{∞}} = {v_inf_str} м/с)",
+                "и отделение АМС «Луна-2»",
+            ],
+        )
+        transfer_card_inserted = False
 
         for vf in vframes:
             parts = vf.stem.split("_", 2)
             tag = parts[2] if len(parts) > 2 else "ascent"
             if tag == "launchpad":
                 continue  # Already shown cleanly from stage_01_launchpad.png without time jump
+            if tag in ("mun_approach", "mun_descent") and not transfer_card_inserted:
+                total_frames += write_hold(writer, card_transfer, 2.0)
+                transfer_card_inserted = True
             banner = tag_labels.get(tag, "Автопилот kRPC — хроника полёта «Луна-2»")
             if tag in milestone_substitutes:
                 sub_path, hold_s = milestone_substitutes[tag]
