@@ -396,44 +396,45 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     # ---------- SLIDE 6: MATHEMATICAL MODEL ----------
     s6 = prs.slides.add_slide(blank)
     add_header_footer(s6, "Математическая модель: система ОДУ в нормальной форме Коши", 6)
-    eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.6), Inches(1.25), Inches(12.1), Inches(3.25))
+    eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.45), Inches(1.22), Inches(12.4), Inches(3.48))
     eq_box.fill.solid()
     eq_box.fill.fore_color.rgb = WHITE
     eq_box.line.color.rgb = ACCENT
     eq_box.line.width = Pt(1.5)
     tf = eq_box.text_frame
     tf.word_wrap = True
-    tf.margin_left = Inches(0.35)
-    tf.margin_top = Inches(0.2)
+    tf.margin_left = Inches(0.25)
+    tf.margin_right = Inches(0.2)
+    tf.margin_top = Inches(0.16)
     eq_lines = [
         "Вектор состояния:  y(t) = [ h(t),  s(t),  v_r(t),  v_τ(t),  m(t) ]ᵀ",
-        "",
-        "dh/dt  = v_r                                                                        ds/dt  = [ R_K / (R_K + h) ] · v_τ",
-        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m  −  μ_K / (R_K + h)²  +  [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
-        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m  −  (v_r · v_τ) / (R_K + h)  −  2·ω_K·v_r",
-        "dm/dt  = −ṁ_i(t)   (плюс скачок m → m − m_сух,1  при отделении 1-й ступени в момент t₁)",
+        "dh/dt   = v_r",
+        "ds/dt   = [ R_K / (R_K + h) ] · v_τ",
+        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m − μ_K / (R_K + h)² + [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
+        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m − (v_r · v_τ) / (R_K + h) − 2·ω_K·v_r",
+        "dm/dt   = −ṁ_i(t)   (плюс скачок m → m − m_сух,1 при отделении 1-й ступени в момент t₁)",
     ]
     for i, ln in enumerate(eq_lines):
         pp = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
         pp.text = ln
-        pp.space_after = Pt(5)
-        pp.font.name = "Consolas" if i >= 2 else "Arial"
-        pp.font.size = Pt(13.5 if i >= 2 else 15.0)
+        pp.space_after = Pt(6 if i == 0 else 4)
+        pp.font.name = "Consolas" if i >= 1 else "Arial"
+        pp.font.size = Pt(11.3 if i >= 1 else 14.5)
         pp.font.bold = i == 0
         pp.font.color.rgb = NAVY if i == 0 else TEXT_DARK
 
     add_bullets(
         s6,
-        0.6,
-        4.7,
-        12.1,
-        2.2,
+        0.55,
+        4.85,
+        12.2,
+        2.0,
         [
-            ("Программный тангаж θ(h) (единый для модели и автопилота): ", "θ = 90° при h ≤ 500 м; θ = 90°·(1 − ((h−500)/47500)^0.85) до 48 км; θ = 0° выше 48 км."),
-            ("Учёт сферичности и вращения Кербина: ", "центробежный член [v_τ + ω_K r]²/r и ускорение Кориолиса −2ω_K v_r обеспечивают физически точный выход на орбиту (устранена главная ошибка моделей «плоской Земли»)."),
+            ("Программный тангаж θ(h) (единый для модели и автопилота): ", "θ = 90° при h ≤ 500 м; θ = 90°·(1 − ((h−500)/47500)^0,85) до 48 км; θ = 0° выше 48 км."),
+            ("Учёт сферичности и вращения Кербина: ", "центробежный член [v_τ + ω_K r]²/r и ускорение Кориолиса −2ω_K v_r обеспечивают физически точный выход на орбиту (устранена ошибка «плоской Земли»)."),
             ("Критерий отсечки (MECO): ", "вычисление орбитального апоцентра r_ap = a(1+e) из интеграла энергии E и момента импульса L — остановка при h_ap ≥ 85 км без подгонки по времени."),
         ],
-        font_size=13.5,
+        font_size=13.0,
     )
 
     # ---------- SLIDE 7: MUN TRANSFER BALLISTICS ----------
@@ -468,7 +469,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         3.2,
         headers=["Шаг Δt, с", "Ошибка Эйлера (м)", "Ошибка RK4 (м)"],
         rows=[
-            [f"{dt:.2f}", f"{eh:.2f}", f"{rh:.2e}"]
+            [f"{dt:.2f}".replace(".", ","), f"{eh:.3f}".replace(".", ","), f"{rh:.3e}".replace(".", ",")]
             for dt, eh, rh in zip(conv["dts"], conv["euler_err_h_m"], conv["rk4_err_h_m"])
         ],
         col_widths=[1.25, 1.9, 1.9],
@@ -477,14 +478,14 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     add_bullets(
         s8,
         7.75,
-        4.7,
+        4.65,
         5.05,
-        2.15,
+        2.25,
         [
-            ("Верификация кода (п. 5 Тимохина): ", "проверка на сгущающихся сетках относительно эталона SciPy RK45 (rtol = 10⁻¹¹)."),
-            ("Порядок точности: ", "метод RK4 при Δt = 0.05 с даёт ошибку < 10⁻⁴ м — в 10⁵ раз точнее метода Эйлера."),
+            ("Верификация кода (п. 5 Тимохина): ", "сравнение на сгущающихся сетках с эталоном SciPy RK45 (rtol = 10⁻¹¹)."),
+            ("Точность и полка: ", "RK4 при Δt = 0,05 с даёт 3,04·10⁻³ м (~3 мм) — почти в 10⁴ раз (≈8,6·10³) точнее Эйлера (26,1 м); плато на 0,01 с вызвано изломами C_d(M) и слоёв атмосферы."),
         ],
-        font_size=12.5,
+        font_size=12.0,
     )
 
     # ---------- SLIDE 9: AUTOPILOT & KSP COLLAGE ----------
@@ -537,10 +538,10 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         12.2,
         1.25,
         [
-            ("Атмосфера Кербина: ", "профиль плотности ρ(h) по стандартной атмосфере совпадает с телеметрией KSP во всём диапазоне 0–70 км (без расхождения на порядки)."),
-            ("Сходимость скорости и траектории: ", f"погрешность по конечной скорости v_пов на MECO составляет {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% (NRMSE = {asc['surface_speed_ms']['nrmse_pct']:.2f}%)."),
+            ("Атмосфера Кербина: ", "модель ρ(h) воспроизводит экспоненциальный спад плотности KSP на активном участке (0–42 км) без расхождения на порядки (сдвиг вызван T₀ = 312,9 К)."),
+            ("Сходимость скорости и траектории: ", f"погрешность по конечной скорости v_пов на MECO составляет {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% (NRMSE = {asc['surface_speed_ms']['nrmse_pct']:.2f}%).".replace(".", ",")),
         ],
-        font_size=12.8,
+        font_size=12.6,
     )
 
     # ---------- SLIDE 12: 3-MODEL COMPARISON TABLE ----------
@@ -555,20 +556,20 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         1.3,
         12.2,
         5.3,
-        headers=["Параметр миссии", "Историческая «Луна-2» (1959)", "Мат. модель (Python)", "Симуляция KSP (kRPC)", "Погрешность (Мод. vs KSP)"],
+        headers=["Параметр миссии", "Историческая «Луна-2» (1959)", "Мат. модель (Python)", "Симуляция KSP (kRPC)", "Погрешность / пояснение"],
         rows=[
-            ["Стартовая масса M₀", "279.0 т (РН «Восток-Л»)", f"{specs['launch_mass_kg']/1000:.2f} т", f"{specs['launch_mass_kg']/1000:.2f} т", "0.00%"],
-            ["Масса АМС «Луна-2»", "390.2 кг", f"{specs['payload']['mass_kg']:.1f} кг", f"{specs['payload']['mass_kg']:.1f} кг", "0.00%"],
-            ["Время отсечки MECO", "~300 с (прямой разгон)", f"{asc['meco_time_s']['model']:.1f} с", f"{asc['meco_time_s']['ksp']:.1f} с", f"{asc['meco_time_s']['rel_err_pct']:.2f}%"],
-            ["Высота на MECO", "~200 км", f"{asc['altitude_m']['model_end']/1000:.2f} км", f"{asc['altitude_m']['ksp_end']/1000:.2f} км", f"{asc['altitude_m']['rel_end_err_pct']:.2f}%"],
-            ["Скорость пов. на MECO", "—", f"{asc['surface_speed_ms']['model_end']:.1f} м/с", f"{asc['surface_speed_ms']['ksp_end']:.1f} м/с", f"{asc['surface_speed_ms']['rel_end_err_pct']:.2f}%"],
-            ["Масса на MECO", "—", f"{asc['mass_kg']['model_end']/1000:.2f} т", f"{asc['mass_kg']['ksp_end']/1000:.2f} т", f"{asc['mass_kg']['rel_end_err_pct']:.2f}%"],
-            ["Импульс TLI (3-я ст.)", "~3 100 м/с (с НОО)", f"{bal['dv_tli_ms']:.1f} м/с", f"{dv_tli_k:.1f} м/с", f"{ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%"],
-            ["Время перелёта к спутнику", f"{hist['transfer_time_hours']:.1f} ч", f"{bal['t_to_impact_est_hours']:.2f} ч", f"{t_tr_k_h:.2f} ч", "Согласуется с СОИ"],
-            ["Скорость удара о поверхность", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)", f"{v_imp_k:.1f} м/с (Муна)", f"{ksp_m.get('v_impact_rel_err_pct', 0.0):.2f}%"],
+            ["Стартовая масса M₀", "279,0 т (РН «Восток-Л»)", f"{specs['launch_mass_kg']/1000:.2f} т".replace(".", ","), f"{specs['launch_mass_kg']/1000:.2f} т".replace(".", ","), "0,00%"],
+            ["Масса АМС «Луна-2»", "390,2 кг", f"{specs['payload']['mass_kg']:.1f} кг".replace(".", ","), f"{specs['payload']['mass_kg']:.1f} кг".replace(".", ","), "0,00%"],
+            ["Время отсечки MECO", "~300 с (прямой разгон)", f"{asc['meco_time_s']['model']:.1f} с".replace(".", ","), f"{asc['meco_time_s']['ksp']:.1f} с".replace(".", ","), f"{asc['meco_time_s']['rel_err_pct']:.2f}%".replace(".", ",")],
+            ["Высота на MECO", "~200 км", f"{asc['altitude_m']['model_end']/1000:.2f} км".replace(".", ","), f"{asc['altitude_m']['ksp_end']/1000:.2f} км".replace(".", ","), f"{asc['altitude_m']['rel_end_err_pct']:.2f}%".replace(".", ",")],
+            ["Скорость пов. на MECO", "—", f"{asc['surface_speed_ms']['model_end']:.1f} м/с".replace(".", ","), f"{asc['surface_speed_ms']['ksp_end']:.1f} м/с".replace(".", ","), f"{asc['surface_speed_ms']['rel_end_err_pct']:.2f}%".replace(".", ",")],
+            ["Масса на MECO", "—", f"{asc['mass_kg']['model_end']/1000:.2f} т".replace(".", ","), f"{asc['mass_kg']['ksp_end']/1000:.2f} т".replace(".", ","), f"{asc['mass_kg']['rel_end_err_pct']:.2f}%".replace(".", ",")],
+            ["Импульс TLI (3-я ст.)", "~3 100 м/с (с НОО)", f"{bal['dv_tli_ms']:.1f} м/с".replace(".", ","), f"{dv_tli_k:.1f} м/с".replace(".", ","), f"{ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%".replace(".", ",")],
+            ["Время перелёта (после TLI)", f"{hist['transfer_time_hours']:.1f} ч".replace(".", ","), f"{bal['t_to_impact_est_hours']:.2f} ч (1-й полувиток)".replace(".", ","), f"{t_tr_k_h:.2f} ч (2-й виток к СОИ)".replace(".", ","), "1,5 витка орбиты до СОИ"],
+            ["Скорость удара о поверхность", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)".replace(".", ","), f"{v_imp_k:.1f} м/с (Муна)".replace(".", ","), f"{ksp_m.get('v_impact_rel_err_pct', 0.0):.2f}% (<0,7% от СОИ)".replace(".", ",")],
         ],
         col_widths=[2.7, 2.55, 2.35, 2.35, 2.25],
-        font_size=11.5,
+        font_size=11.0,
     )
 
     # ---------- SLIDE 13: ERROR ANALYSIS ----------
@@ -581,11 +582,11 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         12.0,
         5.5,
         [
-            ("1. Аэродинамика Drag Cubes в KSP и трансзвуковой кризис (Max-Q): ", "KSP рассчитывает сопротивление поэлементно (14 деталей со своими Drag Cubes), включая волновой скачок C_d при M ≈ 0.8–1.2 и поперечную силу при ненулевом угле атаки α ≠ 0. Наша осевая модель использует единую кривую C_d(M) и α ≈ 0."),
+            ("1. Аэродинамика Drag Cubes в KSP и трансзвуковой кризис (Max-Q): ", "KSP рассчитывает сопротивление поэлементно (14 деталей со своими Drag Cubes), включая волновой скачок C_d при M ≈ 0,8–1,2 и поперечную силу при ненулевом угле атаки α ≠ 0. Наша осевая модель использует единую кривую C_d(M) и α ≈ 0."),
             ("2. Инерционность контура управления (ПИД автопилота и УВТ): ", "в модели тангаж θ(h) задаётся мгновенно, а в KSP ракета — протяжённое твёрдое тело с моментом инерции, поворачиваемое отклонением сопла (гимбал 2°) и гиродином с запаздыванием 1–2°."),
             ("3. Импульс отделителя и конечная задержка запуска 2-й ступени: ", "при срабатывании пироболтов TD-25 (ejectionForce) 2-я ступень получает небольшой дополнительный импульс, а выход двигателя Poodle на 100% тяги занимает несколько физических тиков."),
-            ("4. Локальные температурные вариации атмосферы Кербина: ", "плотность воздуха в KSP зависит от времени суток на космодроме KSC (температура поверхности отличается от стандартных 288.15 К), что меняет аэродинамические потери на 2–4%."),
-            ("5. Интегратор KSP vs RK4 и переход между сферами действия (SOI): ", "Unity FixedUpdate использует шаг Δt = 0.02 с, а при перелёте к Муне в KSP действует точечный переход СОИ (patched conics), слегка отличающийся от упрощённой оценки Гомана."),
+            ("4. Локальные температурные вариации атмосферы Кербина: ", "плотность воздуха в KSP зависит от времени суток на космодроме KSC (T₀ = 312,9 К вместо стандартных 288,15 К), что меняет профиль ρ(h) в нижних и средних слоях атмосферы."),
+            ("5. Отличие баллистики 1-го полувитка от перехвата на 2-м витке (СОИ): ", "в KSP импульс TLI (854,0 м/с) был выполнен без многодневного ожидания на опорной орбите, поэтому аппарат вошёл в СОИ Муны на 2-м витке (22,38 ч) с v_∞ = 276,4 м/с и столкнулся через 23,78 ч."),
         ],
         font_size=13.8,
     )

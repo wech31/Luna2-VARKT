@@ -2,7 +2,7 @@
 
 Executes:
 1. Active ascent with programmatic gravity turn and Stage 1 -> Stage 2 separation
-   into 85 km apoapsis (recording 10 Hz telemetry to data/telemetry_ascent.csv).
+   into 85 km apoapsis (recording telemetry at ~13 Hz to data/telemetry_ascent.csv).
 2. Circularization into low Kerbin parking orbit (~85 x 85 km).
 3. Stage 3 ("Block E") Trans-Munar Injection targeting direct Mun surface impact,
    separation of the spherical Luna-2 probe, approach, and impact telemetry logging.

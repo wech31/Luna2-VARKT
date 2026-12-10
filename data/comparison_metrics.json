@@ -118,6 +118,8 @@
       "transfer_time_s": 85623.9,
       "transfer_time_hours": 23.784
     },
+    "t_soi_entry_hours": 22.383,
+    "t_transfer_ellipse_period_hours": 14.834,
     "dv_tli_rel_err_pct": 0.1,
     "v_impact_rel_err_pct": 4.57
   },

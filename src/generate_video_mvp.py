@@ -148,70 +148,78 @@ def main() -> None:
             "Проект ВАРКТ: Миссия АМС «Луна-2» (1959)",
             "Моделирование полёта в Kerbal Space Program (kRPC) и верификация физ-мат модели",
             [
-                "Команда «Луна-2», группа М8О-114БВ-26 (МАИ, Институт №8)",
+                "Команда «Луна-2», группа М8О-114БВ-26 (МАИ, Институт № 8)",
                 "Участники: Сероштан Г. П., Атмаджев К. Н., Шаповалов Н. Ю., Карпухин К. С.",
                 "Руководитель: Тимохин Максим Юрьевич",
-                f"РН «Восток-Л»: M₀ = {specs['launch_mass_kg']/1000:.2f} т, TWR = {specs['launch_twr_sl']:.2f}, Δv = {specs['total_dv_vac_ms']:.0f} м/с",
+                (
+                    f"РН «Восток-Л»: M₀ = {specs['launch_mass_kg']/1000:.2f} т, "
+                    f"TWR = {specs['launch_twr_sl']:.2f}, Δv = {specs['total_dv_vac_ms']:.0f} м/с"
+                ).replace(".", ","),
             ],
         )
-        total_frames += write_hold(writer, card1, 4.5)
+        total_frames += write_hold(writer, card1, 4.0)
 
-        # 2. Key KSP Milestones + Real Flight Timelapse
-        milestones_pre = [
-            ("stage_01_launchpad.png", "Этап 1. РН «Восток-Л» с АМС «Луна-2» на стартовом столе KSC", 3.0),
-            ("stage_02_liftoff.png", "Этап 2. Старт 1-й ступени (RE-I5 Skipper) и начало гравитационного разворота", 2.8),
-        ]
-        for fname, label, dur in milestones_pre:
-            p = project_dir / "screenshots" / fname
-            if p.exists():
-                total_frames += write_hold(writer, fit_image_with_banner(p, label, dark_bg=True), dur)
+        # 2. Strictly chronological KSP flight sequence (LaunchPad -> ascent -> orbit -> TLI -> Mun impact)
+        p_pad = project_dir / "screenshots" / "stage_01_launchpad.png"
+        if p_pad.exists():
+            total_frames += write_hold(
+                writer,
+                fit_image_with_banner(
+                    p_pad,
+                    "Этап 1. РН «Восток-Л» с АМС «Луна-2» на стартовом столе KSC (T+00:00:00)",
+                    dark_bg=True,
+                ),
+                2.5,
+            )
 
-        # Real KSP captured flight video frames
         frames_dir = project_dir / "screenshots" / "video_frames"
         vframes = sorted(frames_dir.glob("frame_*.jpg")) if frames_dir.exists() else []
-        logger.info("Found %d live KSP flight frames for video montage", len(vframes))
+        logger.info("Found %d live KSP flight frames for strictly chronological montage", len(vframes))
 
         tag_labels = {
-            "launchpad": "Автопилот kRPC — предстартовая подготовка",
-            "ascent": "Автопилот kRPC — активный участок выведения и гравитационный разворот",
-            "circularize": "Автопилот kRPC — округление опорной орбиты Кербина 85 км",
-            "map_tli": "Автопилот kRPC — расчёт окна перелёта к Муне (TLI)",
-            "tli_block_e": "Автопилот kRPC — разгон 3-й ступени «Блок Е» к Муне",
-            "mun_approach": "Автопилот kRPC — подлёт АМС «Луна-2» к поверхности Муны",
-            "mun_descent": "Автопилот kRPC — финальное сближение и соударение с Муной",
+            "ascent": "Этап 2. Активный участок выведения, Max-Q и разделение ступеней",
+            "circularize": "Этап 3. Округление опорной орбиты Кербина (~85 × 85 км)",
+            "map_tli": "Этап 4. Расчёт узла отлёта к Муне (TLI) на карте орбит KSP",
+            "tli_block_e": "Этап 5. Разгон 3-й ступени «Блок Е» (LV-909 Terrier) к Муне",
+            "mun_approach": "Этап 6. Отделение сферической АМС «Луна-2» и подлёт к Муне",
+            "mun_descent": "Этап 7. Финальное сближение и прямое соударение с поверхностью Муны",
         }
-        # Downsample if too many frames so flight segment is ~35-55 seconds
-        step = max(1, len(vframes) // 260) if vframes else 1
-        for vf in vframes[::step]:
+        milestone_substitutes = {
+            "map_tli": (project_dir / "screenshots" / "stage_07_map_tli_trajectory.png", 2.8),
+            "mun_approach": (project_dir / "screenshots" / "stage_08_mun_approach.png", 2.2),
+        }
+
+        for vf in vframes:
             parts = vf.stem.split("_", 2)
             tag = parts[2] if len(parts) > 2 else "ascent"
-            banner = tag_labels.get(tag, "Автопилот kRPC — симуляция полёта «Луна-2»")
-            frame_arr = fit_image_with_banner(vf, banner, dark_bg=True)
-            total_frames += write_hold(writer, frame_arr, 0.22)
-
-        # Post-flight / orbital milestone screenshots
-        milestones_post = [
-            ("stage_04_stage1_sep.png", "Отделение 1-й ступени и включение 2-й ступени (RE-L10 Poodle)", 3.0),
-            ("stage_05_parking_orbit.png", "Выход на опорную орбиту Кербина (~85 × 85 км)", 3.0),
-            ("stage_07_map_tli_trajectory.png", "Траектория перелёта к Муне с прямым попаданием в поверхность", 3.5),
-            ("stage_06_tli_burn_block_e.png", "Работа 3-й ступени «Блок Е» (LV-909 Terrier) — импульс TLI", 3.0),
-            ("stage_08_mun_approach.png", "Сферическая АМС «Луна-2» на финальном подлёте к поверхности Муны", 4.0),
-        ]
-        for fname, label, dur in milestones_post:
-            p = project_dir / "screenshots" / fname
-            if p.exists():
-                total_frames += write_hold(writer, fit_image_with_banner(p, label, dark_bg=True), dur)
+            if tag == "launchpad":
+                continue  # Already shown cleanly from stage_01_launchpad.png without time jump
+            banner = tag_labels.get(tag, "Автопилот kRPC — хроника полёта «Луна-2»")
+            if tag in milestone_substitutes:
+                sub_path, hold_s = milestone_substitutes[tag]
+                img_src = sub_path if sub_path.exists() else vf
+                frame_arr = fit_image_with_banner(img_src, banner, dark_bg=True)
+                total_frames += write_hold(writer, frame_arr, hold_s)
+            else:
+                frame_arr = fit_image_with_banner(vf, banner, dark_bg=True)
+                total_frames += write_hold(writer, frame_arr, 0.167)
 
         # 3. Physics Model & Verification Plots
         card2 = make_title_card(
             "Физико-математическая модель и сравнение с KSP",
             "Система ОДУ в криволинейных координатах вращающегося Кербина (метод RK4)",
             [
-                "Уравнение Мещерского с кусочным сбросом сухой массы 1-й ступени",
-                "Высотная характеристика тяги ЖРД F(h) и стандартная атмосфера Кербина 0–70 км",
-                f"Погрешность по высоте на MECO: {asc['altitude_m']['rel_end_err_pct']:.2f}% (NRMSE {asc['altitude_m']['nrmse_pct']:.2f}%)",
-                f"Погрешность по скорости на MECO: {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% (NRMSE {asc['surface_speed_ms']['nrmse_pct']:.2f}%)",
-                f"Погрешность по массе на MECO: {asc['mass_kg']['rel_end_err_pct']:.2f}%",
+                "Уравнение Мещерского с кусочным сбросом сухой массы 1-й ступени (−5,16 т)",
+                "Высотная тяга ЖРД F(h) и стандартная атмосфера Кербина 0–70 км (ГОСТ 4401-81)",
+                (
+                    f"Погрешность по высоте на MECO: {asc['altitude_m']['rel_end_err_pct']:.2f}% "
+                    f"(NRMSE {asc['altitude_m']['nrmse_pct']:.2f}%)"
+                ).replace(".", ","),
+                (
+                    f"Погрешность по скорости на MECO: {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% "
+                    f"(NRMSE {asc['surface_speed_ms']['nrmse_pct']:.2f}%)"
+                ).replace(".", ","),
+                f"Погрешность по массе на MECO: {asc['mass_kg']['rel_end_err_pct']:.2f}%".replace(".", ","),
             ],
         )
         total_frames += write_hold(writer, card2, 4.5)
@@ -220,10 +228,10 @@ def main() -> None:
             ("fig0_forces_diagram.png", "Физическая модель: расчётная схема сил в криволинейных координатах", 3.5),
             ("fig1_overview_6panel.png", "Сводное сравнение 6 параметров: Математическая модель vs KSP", 5.5),
             ("fig4_mass_thrust.png", "Масса m(t) со сбросом 1-й ступени и высотная тяга ЖРД F(t)", 4.0),
-            ("fig5_drag_atmosphere.png", "Профиль плотности атмосферы ρ(h) и аэродинамическое сопротивление", 4.0),
+            ("fig5_drag_atmosphere.png", "Плотность атмосферы ρ(h) на 0–42 км и аэродинамическое сопротивление", 4.0),
             ("fig6_trajectory_errors.png", "Траектория выведения h(s) и профиль относительной погрешности δ(t)", 4.5),
             ("fig7_mun_transfer_orbit.png", "Баллистика перелёта АМС «Луна-2» к Муне и скорость соударения", 4.0),
-            ("fig8_numerical_verification.png", "Верификация численного кода: сходимость Эйлера O(Δt) vs RK4 O(Δt⁴)", 4.0),
+            ("fig8_numerical_verification.png", "Верификация кода: сходимость Эйлера O(Δt) vs RK4 O(Δt⁴) (~3 мм)", 4.0),
         ]
         for fname, label, dur in plot_slides:
             p = project_dir / "plots" / fname
@@ -236,14 +244,14 @@ def main() -> None:
             "Итоги миссии «Луна-2» — 3 модели сопоставлены",
             "Историческая миссия (1959)  ↔  Математическая модель (Python)  ↔  KSP (kRPC)",
             [
-                "Историческая «Луна-2» (Земля→Луна): перелёт 33.5 ч, удар 3300 м/с",
-                f"Мат. модель (Кербин→Муна): Δv_TLI = {bal['dv_tli_ms']:.1f} м/с, удар {bal['v_impact_mun_ms']:.1f} м/с",
-                f"Симуляция KSP: прямое попадание в Муну, скорость удара {v_imp_ksp:.1f} м/с",
-                "Сходимость модели и KSP на активном участке — в пределах нескольких процентов!",
+                "Историческая «Луна-2» (Земля→Луна): перелёт 33,5 ч, удар ~3300 м/с",
+                f"Мат. модель (Кербин→Муна): Δv_TLI = {bal['dv_tli_ms']:.1f} м/с, удар {bal['v_impact_mun_ms']:.1f} м/с".replace(".", ","),
+                f"Симуляция KSP: прямое попадание в Муну, орб. скорость удара {v_imp_ksp:.1f} м/с".replace(".", ","),
+                "Сходимость модели и KSP на активном участке — 1–4% (без подгонки коэффициентов)",
                 "Спасибо за внимание!  |  Команда «Луна-2», М8О-114БВ-26",
             ],
         )
-        total_frames += write_hold(writer, card3, 5.0)
+        total_frames += write_hold(writer, card3, 4.5)
     finally:
         writer.close()
 

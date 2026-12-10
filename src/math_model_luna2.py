@@ -512,29 +512,39 @@ def compute_mun_ballistics(specs: dict, parking_alt_m: float = 85000.0) -> dict:
 
 def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
     """Create a clean engineering free-body diagram of forces on curved Kerbin."""
-    fig, ax = plt.subplots(figsize=(9, 6.5), dpi=300)
-    ax.set_xlim(-1.5, 9.5)
-    ax.set_ylim(-1.2, 7.2)
+    fig, ax = plt.subplots(figsize=(9.5, 6.8), dpi=300)
+    ax.set_xlim(-1.8, 9.8)
+    ax.set_ylim(-1.4, 7.6)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Curved Kerbin horizon arc
-    kerbin_arc = Arc((1.0, -9.0), 22.0, 22.0, angle=0, theta1=62, theta2=108, lw=2.5, color="#1f5c99")
+    # Curved Kerbin horizon arc placed well below gravity vector tip
+    kerbin_arc = Arc((1.0, -9.8), 22.0, 22.0, angle=0, theta1=62, theta2=108, lw=2.6, color="#1f5c99")
     ax.add_patch(kerbin_arc)
-    ax.text(4.8, 1.35, "Поверхность Кербина ($R_K = 600$ км)", fontsize=10, color="#1f5c99", ha="center")
+    ax.text(
+        1.8,
+        0.55,
+        "Поверхность Кербина ($R_K = 600$ км)",
+        fontsize=10.5,
+        color="#1f5c99",
+        ha="center",
+        va="top",
+        fontweight="bold",
+        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.88),
+    )
 
-    # Rocket position
-    rx, ry = 4.2, 3.6
+    # Rocket position raised cleanly above Kerbin surface arc
+    rx, ry = 4.2, 4.15
     theta_deg = 52.0
     theta_rad = math.radians(theta_deg)
 
     # Local horizon & local vertical dashed axes
-    ax.annotate("", xy=(rx + 3.6, ry), xytext=(rx - 1.2, ry),
+    ax.annotate("", xy=(rx + 3.8, ry), xytext=(rx - 1.5, ry),
                 arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
-    ax.annotate("", xy=(rx, ry + 3.2), xytext=(rx, ry - 2.3),
+    ax.annotate("", xy=(rx, ry + 3.15), xytext=(rx, ry - 2.65),
                 arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
-    ax.text(rx + 3.7, ry - 0.1, r"$\vec{e}_\tau$ (местный горизонт, восток)", fontsize=10, color="#333333")
-    ax.text(rx + 0.15, ry + 3.05, r"$\vec{e}_r$ (местная вертикаль, $h$)", fontsize=10, color="#333333")
+    ax.text(rx + 3.88, ry, r"$\vec{e}_\tau$ (местный горизонт, восток)", fontsize=10, color="#333333", va="center")
+    ax.text(rx + 0.16, ry + 3.0, r"$\vec{e}_r$ (местная вертикаль, $h$)", fontsize=10, color="#333333")
 
     # Rocket body polygon rotated by theta
     L, W = 1.6, 0.34
@@ -552,28 +562,45 @@ def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
     ax.scatter([rx], [ry], color="#1b365d", s=35, zorder=5)
 
     # Thrust vector F_thrust
-    tx, ty = rx + 3.0 * ux, ry + 3.0 * uy
+    tx, ty = rx + 2.95 * ux, ry + 2.95 * uy
     ax.add_patch(FancyArrowPatch((rx, ry), (tx, ty), arrowstyle="-|>", mutation_scale=18, lw=2.5, color="#d62728", zorder=6))
-    ax.text(tx + 0.15, ty + 0.05, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=13, color="#d62728", fontweight="bold")
+    ax.text(tx + 0.15, ty + 0.08, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=13, color="#d62728", fontweight="bold")
 
     # Velocity vector v (slight angle of attack)
     gamma_rad = math.radians(theta_deg - 6.0)
     vx_e, vy_e = rx + 2.3 * math.cos(gamma_rad), ry + 2.3 * math.sin(gamma_rad)
     ax.add_patch(FancyArrowPatch((rx, ry), (vx_e, vy_e), arrowstyle="-|>", mutation_scale=15, lw=1.8, color="#2ca02c", zorder=6))
-    ax.text(vx_e + 0.12, vy_e - 0.18, r"$\vec{v}$", fontsize=13, color="#2ca02c", fontweight="bold")
+    ax.text(vx_e + 0.14, vy_e - 0.15, r"$\vec{v}$", fontsize=13, color="#2ca02c", fontweight="bold")
 
-    # Drag vector F_drag (opposite velocity)
-    dx_e, dy_e = rx - 2.0 * math.cos(gamma_rad), ry - 2.0 * math.sin(gamma_rad)
+    # Drag vector F_drag (opposite velocity) placed cleanly above Kerbin arc
+    dx_e, dy_e = rx - 1.85 * math.cos(gamma_rad), ry - 1.85 * math.sin(gamma_rad)
     ax.add_patch(FancyArrowPatch((rx, ry), (dx_e, dy_e), arrowstyle="-|>", mutation_scale=16, lw=2.2, color="#ff7f0e", zorder=6))
-    ax.text(dx_e - 1.15, dy_e - 0.15, r"$\vec{F}_{\mathrm{аэро}}(h, v)$", fontsize=12, color="#d95f02", fontweight="bold")
+    ax.text(
+        dx_e - 0.15,
+        dy_e + 0.35,
+        r"$\vec{F}_{\mathrm{аэро}}(h, v)$",
+        fontsize=12,
+        color="#d95f02",
+        fontweight="bold",
+        ha="right",
+        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.8),
+    )
 
-    # Gravity vector F_gravity (downward along -e_r)
-    ax.add_patch(FancyArrowPatch((rx, ry), (rx, ry - 2.1), arrowstyle="-|>", mutation_scale=18, lw=2.5, color="#1f77b4", zorder=6))
-    ax.text(rx + 0.15, ry - 2.0, r"$\vec{F}_{\mathrm{тяж}} = -m(t)\frac{\mu_K}{(R_K+h)^2}\vec{e}_r$", fontsize=11, color="#1f77b4", fontweight="bold")
+    # Gravity vector F_gravity ending clearly above Kerbin arc (y = 2.0 > arc y ~ 1.0)
+    ax.add_patch(FancyArrowPatch((rx, ry), (rx, ry - 2.15), arrowstyle="-|>", mutation_scale=18, lw=2.5, color="#1f77b4", zorder=6))
+    ax.text(
+        rx + 0.18,
+        ry - 1.75,
+        r"$\vec{F}_{\mathrm{тяж}} = -m(t)\frac{\mu_K}{(R_K+h)^2}\vec{e}_r$",
+        fontsize=11,
+        color="#1f77b4",
+        fontweight="bold",
+        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85),
+    )
 
     # Centrifugal / inertial term annotation
-    ax.add_patch(FancyArrowPatch((rx - 0.08, ry), (rx - 0.08, ry + 1.3), arrowstyle="-|>", mutation_scale=14, lw=1.8, ls=":", color="#9467bd", zorder=5))
-    ax.text(rx - 2.45, ry + 1.15, r"$\vec{a}_{\mathrm{цб}} = \frac{(v_\tau + \omega_K r)^2}{r}\vec{e}_r$", fontsize=10, color="#6a3d9a")
+    ax.add_patch(FancyArrowPatch((rx - 0.12, ry), (rx - 0.12, ry + 1.35), arrowstyle="-|>", mutation_scale=14, lw=1.8, ls=":", color="#9467bd", zorder=5))
+    ax.text(rx - 0.35, ry + 1.25, r"$\vec{a}_{\mathrm{цб}} = \frac{(v_\tau + \omega_K r)^2}{r}\vec{e}_r$", fontsize=10.5, color="#6a3d9a", ha="right")
 
     # Pitch angle arc theta
     arc_theta = Arc((rx, ry), 2.2, 2.2, angle=0, theta1=0, theta2=theta_deg, lw=1.6, color="#d62728")
@@ -818,6 +845,14 @@ def generate_all_plots(
     ax2.plot(t_common, rel_v, color="#d62728", lw=2.0, label="Погрешность по скорости $\\delta_v(t)$")
     ax2.plot(t_common, rel_m, color="#2ca02c", lw=2.0, label="Погрешность по массе $\\delta_m(t)$")
     ax2.axhline(5.0, color="#888888", ls="--", lw=1.2, label="Инженерный порог 5%")
+    ax2.annotate(
+        "Сдвиг сброса 1-й ст.\n(−5,16 т на Δt ≈ 0,8 с)",
+        xy=(78.0, 6.2),
+        xytext=(41.0, 6.3),
+        arrowprops=dict(arrowstyle="->", color="#2ca02c"),
+        fontsize=8.8,
+        bbox=dict(boxstyle="round,pad=0.25", fc="#f4fbf4", ec="#2ca02c"),
+    )
     ax2.set_title("Относительное расхождение модели и KSP $\\delta(t)$", fontweight="bold")
     ax2.set_xlabel("Время $t$, с")
     ax2.set_ylabel("Относительная погрешность $\\delta$, %")
@@ -829,7 +864,7 @@ def generate_all_plots(
     plt.close(fig)
 
     # --- Fig 7: 2D Mun Transfer Orbit Diagram ---
-    fig, ax = plt.subplots(figsize=(8.2, 8.2), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.4, 8.2), dpi=300)
     r_k_mm = R_KERBIN / 1e6
     r_park_mm = (R_KERBIN + ballistics["parking_alt_m"]) / 1e6
     r_mun_orb_mm = R_MUN_ORBIT / 1e6
@@ -856,7 +891,17 @@ def generate_all_plots(
     # Mun at arrival (x = +12 Mm, y = 0) + SOI
     ax.add_patch(Circle((r_mun_orb_mm, 0), r_soi_mm, facecolor="#f0f0f0", edgecolor="#7570b3", lw=1.4, ls="--", alpha=0.65, label="Сфера действия Муны ($R_{\\mathrm{СОИ}}=2430$ км)"))
     ax.add_patch(Circle((r_mun_orb_mm, 0), r_mun_mm * 2.2, facecolor="#737373", edgecolor="#252525", lw=1.5, zorder=5))
-    ax.text(r_mun_orb_mm, -1.2, "Муна (точка\nсоударения)", ha="center", va="top", fontsize=9.5, fontweight="bold")
+    ax.annotate(
+        "Муна\n(точка соударения)",
+        xy=(r_mun_orb_mm + 0.12, -0.46),
+        xytext=(r_mun_orb_mm + 1.5, -3.55),
+        ha="center",
+        va="top",
+        fontsize=9.5,
+        fontweight="bold",
+        arrowprops=dict(arrowstyle="->", color="#252525", lw=1.2),
+        bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="#aaaaaa", alpha=0.92),
+    )
 
     # Mun position at TLI burn (phase lead)
     phi_rad = math.radians(ballistics["phase_lead_deg"])
@@ -877,7 +922,7 @@ def generate_all_plots(
     ax.annotate("Импульс TLI\n(3-я ст. «Блок Е»)", xy=(-r_park_mm * 1.8, 0), xytext=(-9.5, 2.5),
                 arrowprops=dict(arrowstyle="->", color="#d62728"), fontsize=9.5, color="#d62728", fontweight="bold")
 
-    ax.set_xlim(-14.5, 16.0)
+    ax.set_xlim(-14.5, 16.5)
     ax.set_ylim(-14.5, 14.5)
     ax.set_aspect("equal")
     ax.set_xlabel("Координата $X$, тыс. км (Мм)")
@@ -976,6 +1021,13 @@ def main() -> None:
     tli_k = summary["events"].get("tli_burn", {}).get("burn", {})
     imp_k = summary["events"].get("mun_impact", {})
 
+    transfer_csv = project_dir / "data" / "telemetry_transfer.csv"
+    t_soi_entry_h = None
+    if transfer_csv.exists():
+        df_tr = pd.read_csv(transfer_csv)
+        if len(df_tr) > 0:
+            t_soi_entry_h = round(float(df_tr["flight_time_since_tli_s"].iloc[0]) / 3600.0, 3)
+
     dv_tli_k = tli_k.get("dv_planned_ms")
     dv_tli_err_pct = (
         round(abs(ballistics["dv_tli_ms"] - dv_tli_k) / dv_tli_k * 100.0, 2)
@@ -1011,6 +1063,8 @@ def main() -> None:
             "parking_orbit": park_ev,
             "tli_burn": summary["events"].get("tli_burn", {}),
             "mun_impact": imp_k,
+            "t_soi_entry_hours": t_soi_entry_h,
+            "t_transfer_ellipse_period_hours": round(2.0 * ballistics["t_hohmann_hours"], 3),
             "dv_tli_rel_err_pct": dv_tli_err_pct,
             "v_impact_rel_err_pct": v_imp_err_pct,
         },
