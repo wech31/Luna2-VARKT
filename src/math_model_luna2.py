@@ -20,7 +20,8 @@ import time
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyArrowPatch, Arc, Polygon
+from matplotlib.patches import Circle, FancyArrowPatch, Arc, Polygon, PathPatch
+from matplotlib.path import Path
 import numpy as np
 import pandas as pd
 from scipy.integrate import solve_ivp
@@ -614,6 +615,138 @@ def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
     logger.info("Saved forces diagram to %s", out_path)
 
 
+def draw_ode_system_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
+    """Render clean 300-DPI LaTeX-style Cauchy ODE system image for Presentation Slide 6."""
+    with plt.rc_context(
+        {
+            "font.family": "DejaVu Sans",
+            "mathtext.fontset": "dejavusans",
+        }
+    ):
+        fig, ax = plt.subplots(figsize=(10.5, 3.55), dpi=300)
+        fig.patch.set_facecolor("white")
+        ax.set_facecolor("white")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        ax.axis("off")
+
+        # Top header: state vector
+        ax.text(
+            0.50,
+            0.915,
+            r"Вектор состояния:   $\mathbf{y}(t) = \left[\,h(t),\ \ s(t),\ \ v_r(t),\ \ v_\tau(t),\ \ m(t)\,\right]^{\mathrm{T}}$",
+            ha="center",
+            va="center",
+            fontsize=15.5,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.plot([0.05, 0.95], [0.835, 0.835], color="#dce6f2", lw=1.4)
+
+        # Smooth vector left curly brace spanning all 5 ODE equations cleanly
+        y_top, y_bot = 0.775, 0.055
+        y_mid = 0.5 * (y_top + y_bot)
+        x_tip = 0.072
+        x_stem = 0.088
+        x_edge = 0.104
+        # Draw smooth brace using quadratic Bezier rounded corners
+        verts = [
+            (x_edge, y_top),
+            (x_stem, y_top),
+            (x_stem, y_top - 0.055),
+            (x_stem, y_mid + 0.045),
+            (x_stem, y_mid + 0.008),
+            (x_tip, y_mid),
+            (x_stem, y_mid - 0.008),
+            (x_stem, y_mid - 0.045),
+            (x_stem, y_bot + 0.055),
+            (x_stem, y_bot),
+            (x_edge, y_bot),
+        ]
+        codes = [
+            Path.MOVETO,
+            Path.CURVE3,
+            Path.CURVE3,
+            Path.LINETO,
+            Path.CURVE3,
+            Path.CURVE3,
+            Path.CURVE3,
+            Path.CURVE3,
+            Path.LINETO,
+            Path.CURVE3,
+            Path.CURVE3,
+        ]
+        brace_patch = PathPatch(
+            Path(verts, codes),
+            facecolor="none",
+            edgecolor="#1b365d",
+            lw=2.5,
+            capstyle="round",
+            joinstyle="round",
+        )
+        ax.add_patch(brace_patch)
+
+        # 5 ODE rows: aligned equals column so equations fill frame cleanly at high readability
+        x_eq_lhs = 0.165
+        x_eq_rhs = 0.175
+        rows = [
+            (
+                0.73,
+                r"$\frac{dh}{dt}$",
+                r"$=\ v_r$",
+                15.0,
+            ),
+            (
+                0.585,
+                r"$\frac{ds}{dt}$",
+                r"$=\ \frac{R_K}{R_K + h}\,v_\tau$",
+                15.0,
+            ),
+            (
+                0.415,
+                r"$\frac{dv_r}{dt}$",
+                r"$=\ \frac{F_{\mathrm{тяг}}(h)\,\sin\theta(h) - F_{\mathrm{аэро}}\,(v_r / v)}{m}\ -\ \frac{\mu_K}{(R_K + h)^2}\ +\ \frac{\left[\,v_\tau + \omega_K(R_K + h)\,\right]^2}{R_K + h}$",
+                15.0,
+            ),
+            (
+                0.23,
+                r"$\frac{dv_\tau}{dt}$",
+                r"$=\ \frac{F_{\mathrm{тяг}}(h)\,\cos\theta(h) - F_{\mathrm{аэро}}\,(v_\tau / v)}{m}\ -\ \frac{v_r\,v_\tau}{R_K + h}\ -\ 2\,\omega_K\,v_r$",
+                15.0,
+            ),
+            (
+                0.08,
+                r"$\frac{dm}{dt}$",
+                r"$=\ -\dot{m}_i(t),\qquad m(t_1^+) = m(t_1^-) - m_{\mathrm{сух},1}$   (сброс 1-й ступени)",
+                14.4,
+            ),
+        ]
+        for y_pos, lhs, rhs, fsz in rows:
+            ax.text(
+                x_eq_lhs,
+                y_pos,
+                lhs,
+                ha="right",
+                va="center",
+                fontsize=fsz,
+                color="#19202c",
+            )
+            ax.text(
+                x_eq_rhs,
+                y_pos,
+                rhs,
+                ha="left",
+                va="center",
+                fontsize=fsz,
+                color="#19202c",
+            )
+
+        plt.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.02)
+        fig.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.06, facecolor="white")
+        plt.close(fig)
+    logger.info("Saved Slide 6 ODE diagram to %s", out_path)
+
+
 def generate_all_plots(
     model: dict,
     model_const_cd: dict,
@@ -637,6 +770,7 @@ def generate_all_plots(
     )
 
     draw_forces_diagram(plots_dir / "fig0_forces_diagram.png", logger)
+    draw_ode_system_diagram(plots_dir / "slide6_ode_system.png", logger)
 
     tk = df_ksp["time_s"].values
     tm = model["t"]

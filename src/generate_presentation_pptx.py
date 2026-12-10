@@ -4,6 +4,7 @@ import datetime
 import json
 import logging
 import pathlib
+import re
 import time
 
 from pptx import Presentation
@@ -14,6 +15,48 @@ from pptx.util import Inches, Pt
 
 
 LOGGER_NAME = "generate_presentation_pptx"
+
+
+def fmt_ru(val: float, digits: int = 2) -> str:
+    return f"{val:.{digits}f}".replace(".", ",")
+
+
+def add_rich_runs(
+    p,
+    text: str,
+    font_size: float,
+    color: RGBColor,
+    bold: bool = False,
+) -> None:
+    """Append text supporting _{sub} and ^{sup} typographic scripts instead of raw '_' / '^'."""
+    token_re = re.compile(r"(_\{[^}]+\}|\^\{[^}]+\})")
+    pos = 0
+    for m in token_re.finditer(text):
+        if m.start() > pos:
+            r = p.add_run()
+            r.text = text[pos : m.start()]
+            r.font.name = "Arial"
+            r.font.size = Pt(font_size)
+            r.font.bold = bold
+            r.font.color.rgb = color
+        tok = m.group(0)
+        is_sub = tok.startswith("_")
+        inner = tok[2:-1]
+        r_s = p.add_run()
+        r_s.text = inner
+        r_s.font.name = "Arial"
+        r_s.font.size = Pt(max(8.0, font_size * 0.78))
+        r_s.font.bold = bold
+        r_s.font.color.rgb = color
+        r_s._r.get_or_add_rPr().set("baseline", "-22000" if is_sub else "30000")
+        pos = m.end()
+    if pos < len(text):
+        r = p.add_run()
+        r.text = text[pos:]
+        r.font.name = "Arial"
+        r.font.size = Pt(font_size)
+        r.font.bold = bold
+        r.font.color.rgb = color
 
 NAVY = RGBColor(15, 32, 65)
 ACCENT = RGBColor(38, 118, 210)
@@ -110,23 +153,10 @@ def add_bullets(
         p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
         p.space_after = Pt(7)
         if bold_prefix:
-            r1 = p.add_run()
-            r1.text = f"• {bold_prefix}"
-            r1.font.name = "Arial"
-            r1.font.size = Pt(font_size)
-            r1.font.bold = True
-            r1.font.color.rgb = NAVY
-            r2 = p.add_run()
-            r2.text = rest
-            r2.font.name = "Arial"
-            r2.font.size = Pt(font_size)
-            r2.font.color.rgb = TEXT_DARK
+            add_rich_runs(p, f"• {bold_prefix}", font_size=font_size, color=NAVY, bold=True)
+            add_rich_runs(p, rest, font_size=font_size, color=TEXT_DARK, bold=False)
         else:
-            r = p.add_run()
-            r.text = f"• {rest}"
-            r.font.name = "Arial"
-            r.font.size = Pt(font_size)
-            r.font.color.rgb = TEXT_DARK
+            add_rich_runs(p, f"• {rest}", font_size=font_size, color=TEXT_DARK, bold=False)
 
 
 def add_styled_table(
@@ -396,45 +426,29 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     # ---------- SLIDE 6: MATHEMATICAL MODEL ----------
     s6 = prs.slides.add_slide(blank)
     add_header_footer(s6, "Математическая модель: система ОДУ в нормальной форме Коши", 6)
-    eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.45), Inches(1.22), Inches(12.4), Inches(3.48))
+    eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(12.37), Inches(3.85))
     eq_box.fill.solid()
     eq_box.fill.fore_color.rgb = WHITE
     eq_box.line.color.rgb = ACCENT
     eq_box.line.width = Pt(1.5)
-    tf = eq_box.text_frame
-    tf.word_wrap = True
-    tf.margin_left = Inches(0.25)
-    tf.margin_right = Inches(0.2)
-    tf.margin_top = Inches(0.16)
-    eq_lines = [
-        "Вектор состояния:  y(t) = [ h(t),  s(t),  v_r(t),  v_τ(t),  m(t) ]ᵀ",
-        "dh/dt   = v_r",
-        "ds/dt   = [ R_K / (R_K + h) ] · v_τ",
-        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m − μ_K / (R_K + h)² + [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
-        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m − (v_r · v_τ) / (R_K + h) − 2·ω_K·v_r",
-        "dm/dt   = −ṁ_i(t)   (плюс скачок m → m − m_сух,1 при отделении 1-й ступени в момент t₁)",
-    ]
-    for i, ln in enumerate(eq_lines):
-        pp = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        pp.text = ln
-        pp.space_after = Pt(6 if i == 0 else 4)
-        pp.font.name = "Consolas" if i >= 1 else "Arial"
-        pp.font.size = Pt(11.3 if i >= 1 else 14.5)
-        pp.font.bold = i == 0
-        pp.font.color.rgb = NAVY if i == 0 else TEXT_DARK
+
+    ode_img = plots / "slide6_ode_system.png"
+    if not ode_img.exists():
+        raise FileNotFoundError(f"Missing Slide 6 ODE image: {ode_img}")
+    add_pic_fit(s6, ode_img, 0.62, 1.26, 12.09, 3.69)
 
     add_bullets(
         s6,
         0.55,
-        4.85,
+        5.12,
         12.2,
-        2.0,
+        1.85,
         [
-            ("Программный тангаж θ(h) (единый для модели и автопилота): ", "θ = 90° при h ≤ 500 м; θ = 90°·(1 − ((h−500)/47500)^0,85) до 48 км; θ = 0° выше 48 км."),
-            ("Учёт сферичности и вращения Кербина: ", "центробежный член [v_τ + ω_K r]²/r и ускорение Кориолиса −2ω_K v_r обеспечивают физически точный выход на орбиту (устранена ошибка «плоской Земли»)."),
-            ("Критерий отсечки (MECO): ", "вычисление орбитального апоцентра r_ap = a(1+e) из интеграла энергии E и момента импульса L — остановка при h_ap ≥ 85 км без подгонки по времени."),
+            ("Программный тангаж θ(h) (единый для модели и автопилота): ", "θ = 90° при h ≤ 500 м; θ = 90°·[1 − ((h − 500)/47 500)^{0,85}] до 48 км; θ = 0° выше 48 км."),
+            ("Учёт сферичности и вращения Кербина: ", "центробежный член [v_{τ} + ω_{K}r]^{2}/r и ускорение Кориолиса −2ω_{K}v_{r} обеспечивают точный выход на орбиту (без упрощений «плоской Земли»)."),
+            ("Критерий отсечки (MECO): ", "вычисление орбитального апоцентра r_{ap} = a(1 + e) из интеграла энергии E и момента импульса L — остановка при h_{ap} ≥ 85 км без подгонки по времени."),
         ],
-        font_size=13.0,
+        font_size=12.8,
     )
 
     # ---------- SLIDE 7: MUN TRANSFER BALLISTICS ----------
@@ -538,8 +552,8 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         12.2,
         1.25,
         [
-            ("Атмосфера Кербина: ", "модель ρ(h) воспроизводит экспоненциальный спад плотности KSP на активном участке (0–42 км) без расхождения на порядки (сдвиг вызван T₀ = 312,9 К)."),
-            ("Сходимость скорости и траектории: ", f"погрешность по конечной скорости v_пов на MECO составляет {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% (NRMSE = {asc['surface_speed_ms']['nrmse_pct']:.2f}%).".replace(".", ",")),
+            ("Атмосфера Кербина: ", "модель ρ(h) воспроизводит экспоненциальный спад плотности KSP на активном участке (0–42 км) без расхождения на порядки (сдвиг вызван T_{0} = 312,9 К)."),
+            ("Сходимость скорости и траектории: ", f"погрешность по конечной скорости v_{{пов}} на MECO составляет {fmt_ru(asc['surface_speed_ms']['rel_end_err_pct'])}% (NRMSE = {fmt_ru(asc['surface_speed_ms']['nrmse_pct'])}%)."),
         ],
         font_size=12.6,
     )
