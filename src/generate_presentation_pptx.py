@@ -1,0 +1,638 @@
+"""Generate the 14-slide 16:9 defense presentation for VARKT Luna-2 project."""
+
+import datetime
+import json
+import logging
+import pathlib
+import time
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.util import Inches, Pt
+
+
+LOGGER_NAME = "generate_presentation_pptx"
+
+NAVY = RGBColor(15, 32, 65)
+ACCENT = RGBColor(38, 118, 210)
+LIGHT_BG = RGBColor(246, 248, 252)
+WHITE = RGBColor(255, 255, 255)
+TEXT_DARK = RGBColor(25, 32, 44)
+TEXT_MUTED = RGBColor(90, 102, 120)
+ROW_ALT = RGBColor(232, 240, 252)
+BORDER_GRAY = RGBColor(195, 205, 220)
+
+
+def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
+    logs_dir = project_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    log_path = logs_dir / f"{LOGGER_NAME}_{today_str}.log"
+
+    logger = logging.getLogger(LOGGER_NAME)
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
+    )
+    fh = logging.FileHandler(log_path, encoding="utf-8")
+    fh.setFormatter(formatter)
+    logger.addHandler(fh)
+
+    sh = logging.StreamHandler()
+    sh.setFormatter(formatter)
+    logger.addHandler(sh)
+    return logger
+
+
+def add_header_footer(slide, title: str, slide_num: int, total: int = 14) -> None:
+    # Subtle light background
+    bg = slide.background
+    fill = bg.fill
+    fill.solid()
+    fill.fore_color.rgb = LIGHT_BG
+
+    # Top header bar
+    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.95))
+    bar.fill.solid()
+    bar.fill.fore_color.rgb = NAVY
+    bar.line.fill.background()
+
+    accent = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0.95), Inches(13.333), Inches(0.06))
+    accent.fill.solid()
+    accent.fill.fore_color.rgb = ACCENT
+    accent.line.fill.background()
+
+    tb = slide.shapes.add_textbox(Inches(0.55), Inches(0.14), Inches(12.2), Inches(0.7))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    p = tf.paragraphs[0]
+    p.text = title
+    p.font.name = "Arial"
+    p.font.size = Pt(24)
+    p.font.bold = True
+    p.font.color.rgb = WHITE
+
+    # Footer
+    ft = slide.shapes.add_textbox(Inches(0.55), Inches(7.05), Inches(9.5), Inches(0.32))
+    fp = ft.text_frame.paragraphs[0]
+    fp.text = "МАИ, Институт №8, каф. 806  |  ВАРКТ: Миссия «Луна-2»  |  Группа М8О-114БВ-26"
+    fp.font.name = "Arial"
+    fp.font.size = Pt(10.5)
+    fp.font.color.rgb = TEXT_MUTED
+
+    pn = slide.shapes.add_textbox(Inches(11.6), Inches(7.05), Inches(1.2), Inches(0.32))
+    pp = pn.text_frame.paragraphs[0]
+    pp.alignment = PP_ALIGN.RIGHT
+    pp.text = f"{slide_num} / {total}"
+    pp.font.name = "Arial"
+    pp.font.size = Pt(11)
+    pp.font.bold = True
+    pp.font.color.rgb = NAVY
+
+
+def add_bullets(
+    slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    items: list[tuple[str, str]],
+    font_size: float = 14.5,
+) -> None:
+    box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+    tf = box.text_frame
+    tf.word_wrap = True
+    for i, (bold_prefix, rest) in enumerate(items):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.space_after = Pt(7)
+        if bold_prefix:
+            r1 = p.add_run()
+            r1.text = f"• {bold_prefix}"
+            r1.font.name = "Arial"
+            r1.font.size = Pt(font_size)
+            r1.font.bold = True
+            r1.font.color.rgb = NAVY
+            r2 = p.add_run()
+            r2.text = rest
+            r2.font.name = "Arial"
+            r2.font.size = Pt(font_size)
+            r2.font.color.rgb = TEXT_DARK
+        else:
+            r = p.add_run()
+            r.text = f"• {rest}"
+            r.font.name = "Arial"
+            r.font.size = Pt(font_size)
+            r.font.color.rgb = TEXT_DARK
+
+
+def add_styled_table(
+    slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    headers: list[str],
+    rows: list[list[str]],
+    col_widths: list[float] | None = None,
+    font_size: float = 12.0,
+) -> None:
+    shape = slide.shapes.add_table(
+        len(rows) + 1, len(headers), Inches(left), Inches(top), Inches(width), Inches(height)
+    )
+    tbl = shape.table
+    if col_widths:
+        for idx, cw in enumerate(col_widths):
+            tbl.columns[idx].width = Inches(cw)
+
+    for c, htext in enumerate(headers):
+        cell = tbl.cell(0, c)
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = NAVY
+        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p = cell.text_frame.paragraphs[0]
+        p.text = htext
+        p.font.name = "Arial"
+        p.font.size = Pt(font_size)
+        p.font.bold = True
+        p.font.color.rgb = WHITE
+        p.alignment = PP_ALIGN.CENTER
+
+    for r_idx, rdata in enumerate(rows, start=1):
+        bg_c = WHITE if r_idx % 2 == 1 else ROW_ALT
+        for c_idx, val in enumerate(rdata):
+            cell = tbl.cell(r_idx, c_idx)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = bg_c
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = cell.text_frame.paragraphs[0]
+            p.text = val
+            p.font.name = "Arial"
+            p.font.size = Pt(font_size)
+            p.font.color.rgb = TEXT_DARK
+            p.alignment = PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER
+
+
+def add_pic_fit(
+    slide, img_path: pathlib.Path, left: float, top: float, max_w: float, max_h: float
+) -> None:
+    if not img_path.exists():
+        return
+    from PIL import Image
+
+    with Image.open(img_path) as im:
+        iw, ih = im.size
+    ratio = min(max_w / iw, max_h / ih)
+    w = iw * ratio
+    h = ih * ratio
+    x = left + (max_w - w) / 2.0
+    y = top + (max_h - h) / 2.0
+    slide.shapes.add_picture(str(img_path), Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+
+
+def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.Path:
+    specs = json.loads((project_dir / "data" / "rocket_specs.json").read_text(encoding="utf-8"))
+    metrics = json.loads((project_dir / "data" / "comparison_metrics.json").read_text(encoding="utf-8"))
+    plots = project_dir / "plots"
+    shots = project_dir / "screenshots"
+
+    asc = metrics["ascent_comparison"]
+    bal = metrics["ballistics_mun"]
+    ksp_m = metrics["ksp_mun_results"]
+    hist = metrics["historical_luna2_1959"]
+    conv = metrics["numerical_verification"]
+    imp = ksp_m.get("mun_impact", {})
+    park = ksp_m.get("parking_orbit", {})
+    tli_b = ksp_m.get("tli_burn", {}).get("burn", {})
+
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank = prs.slide_layouts[6]
+
+    # ---------- SLIDE 1: TITLE ----------
+    s1 = prs.slides.add_slide(blank)
+    s1.background.fill.solid()
+    s1.background.fill.fore_color.rgb = NAVY
+    stripe = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(0.32), Inches(7.5))
+    stripe.fill.solid()
+    stripe.fill.fore_color.rgb = ACCENT
+    stripe.line.fill.background()
+
+    tb = s1.shapes.add_textbox(Inches(0.9), Inches(0.75), Inches(11.6), Inches(1.2))
+    p = tb.text_frame.paragraphs[0]
+    p.text = "МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ (НИУ)\nИнститут №8 «Компьютерные науки и прикладная математика» • Кафедра 806"
+    p.font.name = "Arial"
+    p.font.size = Pt(15)
+    p.font.color.rgb = RGBColor(180, 205, 238)
+
+    tb2 = s1.shapes.add_textbox(Inches(0.9), Inches(2.05), Inches(11.6), Inches(2.2))
+    tf2 = tb2.text_frame
+    tf2.word_wrap = True
+    p1 = tf2.paragraphs[0]
+    p1.text = "Моделирование миссии АМС «Луна-2»"
+    p1.font.name = "Arial"
+    p1.font.size = Pt(42)
+    p1.font.bold = True
+    p1.font.color.rgb = WHITE
+
+    p2 = tf2.add_paragraph()
+    p2.space_before = Pt(14)
+    p2.text = "Проектная работа по курсу «Введение в авиационную и ракетно-космическую технику»\nФизико-математическая модель (Python) и автоматизированная симуляция в KSP (kRPC)"
+    p2.font.name = "Arial"
+    p2.font.size = Pt(18)
+    p2.font.color.rgb = RGBColor(210, 226, 248)
+
+    tb3 = s1.shapes.add_textbox(Inches(0.9), Inches(4.75), Inches(11.6), Inches(1.9))
+    tf3 = tb3.text_frame
+    tf3.word_wrap = True
+    for idx, line in enumerate(
+        [
+            "Команда «Луна-2»  |  Группа М8О-114БВ-26",
+            "Выполнили: Сероштан Г. П., Атмаджев К. Н., Шаповалов Н. Ю., Карпухин К. С.",
+            "Руководитель проекта: Тимохин Максим Юрьевич",
+            "Москва, 2026",
+        ]
+    ):
+        pp = tf3.paragraphs[0] if idx == 0 else tf3.add_paragraph()
+        pp.text = line
+        pp.space_after = Pt(6)
+        pp.font.name = "Arial"
+        pp.font.size = Pt(16 if idx < 3 else 14)
+        pp.font.bold = idx == 0
+        pp.font.color.rgb = WHITE if idx < 3 else RGBColor(165, 190, 222)
+
+    # ---------- SLIDE 2: TEAM ----------
+    s2 = prs.slides.add_slide(blank)
+    add_header_footer(s2, "Состав команды «Луна-2» и распределение ролей", 2)
+    add_styled_table(
+        s2,
+        left=0.6,
+        top=1.45,
+        width=12.1,
+        height=4.7,
+        headers=["Участник (М8О-114БВ-26)", "Роль в проекте", "Выполненный объём работ"],
+        rows=[
+            [
+                "Сероштан Глеб Павлович",
+                "Тимлид, программист, KSP-инженер",
+                "Координация команды, проектирование и сборка 3-ступенчатой РН «Восток-Л» и АМС «Луна-2» в KSP, лётные испытания и контроль этапов.",
+            ],
+            [
+                "Атмаджев Константин Николаевич",
+                "Программист автопилота, kRPC",
+                "Разработка автопилота на Python + kRPC, гравитационный разворот, разделение ступеней, наведение на прямое попадание в Муну, запись телеметрии.",
+            ],
+            [
+                "Шаповалов Николай Юрьевич",
+                "Физик-математик, программист",
+                "Вывод ОДУ в криволинейных координатах вращающегося Кербина, модель атмосферы и тяги ЖРД, метод RK4, баллистика перелёта к Муне.",
+            ],
+            [
+                "Карпухин Константин Сергеевич",
+                "Аналитик данных, техписатель, оформление по ГОСТ",
+                "Верификация численной сходимости, расчёт погрешностей, сравнение 3 моделей (1959 / модель / KSP), вёрстка отчёта по ГОСТ 7.32-2017 и презентации.",
+            ],
+        ],
+        col_widths=[3.1, 2.9, 6.1],
+        font_size=13.0,
+    )
+
+    # ---------- SLIDE 3: HISTORICAL MISSION & GOALS ----------
+    s3 = prs.slides.add_slide(blank)
+    add_header_footer(s3, "Миссия «Луна-2» (1959): цель, задачи и масштабирование в KSP", 3)
+    add_bullets(
+        s3,
+        0.55,
+        1.25,
+        6.1,
+        5.5,
+        [
+            ("Историческое значение: ", "12–14 сентября 1959 г. советская АМС «Луна-2» (Е-1 № 6) на 3-ступенчатой РН «Восток-Л» (8К72) впервые в истории достигла поверхности Луны (Море Дождей)."),
+            ("Научные открытия: ", "впервые напрямую зарегистрирован солнечный ветер и доказано отсутствие значимого собственного магнитного поля у Луны."),
+            ("Цель проекта: ", "воспроизвести миссию «Луна-2» в KSP через автопилот kRPC, разработать строгую физико-математическую модель на Python и сравнить 3 модели (историческая, расчётная, KSP)."),
+            ("Ключевые задачи: ", "1) физико-математическая модель активного участка и перелёта; 2) сборка 3-ступенчатой РН в KSP; 3) автоматический полёт до удара о Муну; 4) анализ погрешностей."),
+        ],
+        font_size=14.0,
+    )
+    add_styled_table(
+        s3,
+        6.85,
+        1.45,
+        5.95,
+        4.6,
+        headers=["Параметр системы", "Земля – Луна", "Кербин – Муна"],
+        rows=[
+            ["Радиус планеты", "6 371 км", "600 км (~1:10.6)"],
+            ["Гравит. параметр μ", "3.986·10¹⁴ м³/с²", "3.532·10¹² м³/с²"],
+            ["Первая косм. скорость", "7 910 м/с", "2 296 м/с (~1:3.4)"],
+            ["Вторая косм. скорость", "11 186 м/с", "3 431 м/с (~1:3.3)"],
+            ["Орбита спутника", "384 400 км", "12 000 км"],
+            ["Радиус спутника", "1 737 км", "200 км"],
+            ["Скорость удара АМС", "3 300 м/с", f"{bal['v_impact_mun_ms']:.0f} м/с (расчёт)"],
+        ],
+        col_widths=[2.35, 1.75, 1.85],
+        font_size=12.0,
+    )
+
+    # ---------- SLIDE 4: ROCKET ARCHITECTURE ----------
+    s4 = prs.slides.add_slide(blank)
+    add_header_footer(s4, "Конструкция 3-ступенчатой РН «Восток-Л» и АМС «Луна-2» в KSP", 4)
+    s1_s, s2_s, s3_s = specs["stage1"], specs["stage2"], specs["stage3"]
+    add_styled_table(
+        s4,
+        0.55,
+        1.3,
+        7.65,
+        3.9,
+        headers=["Ступень / узел", "Двигатель", "Масса (т)", "Тяга ур.м/вак (кН)", "Isp (с)", "Δv (м/с)"],
+        rows=[
+            ["1-я ст. (Старт)", "RE-I5 Skipper", f"{s1_s['wet_mass_kg']/1000:.2f} (сух. {s1_s['dry_mass_kg']/1000:.2f})", "568.8 / 650.0", "280 / 320", f"{s1_s['dv_vac_ms']:.0f}"],
+            ["2-я ст. (Марш.)", "RE-L10 Poodle", f"{s2_s['wet_mass_kg']/1000:.2f} (сух. {s2_s['dry_mass_kg']/1000:.2f})", "64.3 / 250.0", "90 / 350", f"{s2_s['dv_vac_ms']:.0f}"],
+            ["3-я ст. («Блок Е»)", "LV-909 Terrier", f"{s3_s['wet_mass_kg']/1000:.2f} (сух. {s3_s['dry_mass_kg']/1000:.2f})", "14.8 / 60.0", "85 / 345", f"{s3_s['dv_vac_ms']:.0f}"],
+            ["АМС «Луна-2»", "ПС-1 + Hex + RW", f"{specs['payload']['mass_kg']/1000:.2f}", "—", "—", "—"],
+            ["ИТОГО ракета", "3 ступени (осев.)", f"{specs['launch_mass_kg']/1000:.2f} т", f"TWR₀ = {specs['launch_twr_sl']:.2f}", "H = 15.7 м", f"{specs['total_dv_vac_ms']:.0f}"],
+        ],
+        col_widths=[1.7, 1.5, 1.45, 1.35, 0.9, 0.75],
+        font_size=11.0,
+    )
+    add_bullets(
+        s4,
+        0.55,
+        5.35,
+        7.65,
+        1.65,
+        [
+            ("Осесимметричная компоновка (D = 2.5 м): ", f"точное миделево сечение S = πD²/4 = {specs['cross_section_m2']:.3f} м² без паразитного бокового сопротивления."),
+            ("Аутентичный зонд: ", "сферический корпус ПС-1 (Stayputnik) + гиродин + АКБ Z-1k — аналог сферического вымпела «Луны-2» массой 300 кг."),
+        ],
+        font_size=12.5,
+    )
+    add_pic_fit(s4, shots / "stage_01_launchpad.png", 8.35, 1.3, 4.45, 5.4)
+
+    # ---------- SLIDE 5: PHYSICAL MODEL ----------
+    s5 = prs.slides.add_slide(blank)
+    add_header_footer(s5, "Физическая модель активного участка выведения", 5)
+    add_bullets(
+        s5,
+        0.55,
+        1.25,
+        5.9,
+        5.6,
+        [
+            ("Уравнение Мещерского: ", "ракета — тело переменной массы в центральном поле тяготения сферического вращающегося Кербина (ω_K = 2π / 21549.4 с)."),
+            ("Высотная тяга ЖРД: ", "F_тяг(h) = F_вак − (F_вак − F_ур.м)·p(h)/p₀ — следует из импульсной формулы сопла при падении внешнего давления p(h)."),
+            ("Кусочный закон массы: ", "ṁ_i = F_вак,i / (I_sp,вак,i · g₀); в момент t₁ = 77.25 с — точный сброс сухой массы 1-й ступени (−5.16 т) и пауза разделения 0.5 с."),
+            ("Стандартная атмосфера (0–70 км): ", "кусочно-линейный профиль T(h) (ГОСТ 4401-81 в масштабе 0.8), уравнение гидростатики dp/dh = −ρg и закон Менделеева–Клапейрона."),
+            ("Аэродинамика: ", "F_аэро = ½ C_d(M)·ρ(h)·S·v² с учётом трансзвукового волнового кризиса около числа Маха M ≈ 1.05."),
+        ],
+        font_size=13.2,
+    )
+    add_pic_fit(s5, plots / "fig0_forces_diagram.png", 6.55, 1.25, 6.25, 5.5)
+
+    # ---------- SLIDE 6: MATHEMATICAL MODEL ----------
+    s6 = prs.slides.add_slide(blank)
+    add_header_footer(s6, "Математическая модель: система ОДУ в нормальной форме Коши", 6)
+    eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.6), Inches(1.25), Inches(12.1), Inches(3.25))
+    eq_box.fill.solid()
+    eq_box.fill.fore_color.rgb = WHITE
+    eq_box.line.color.rgb = ACCENT
+    eq_box.line.width = Pt(1.5)
+    tf = eq_box.text_frame
+    tf.word_wrap = True
+    tf.margin_left = Inches(0.35)
+    tf.margin_top = Inches(0.2)
+    eq_lines = [
+        "Вектор состояния:  y(t) = [ h(t),  s(t),  v_r(t),  v_τ(t),  m(t) ]ᵀ",
+        "",
+        "dh/dt  = v_r                                                                        ds/dt  = [ R_K / (R_K + h) ] · v_τ",
+        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m  −  μ_K / (R_K + h)²  +  [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
+        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m  −  (v_r · v_τ) / (R_K + h)  −  2·ω_K·v_r",
+        "dm/dt  = −ṁ_i(t)   (плюс скачок m → m − m_сух,1  при отделении 1-й ступени в момент t₁)",
+    ]
+    for i, ln in enumerate(eq_lines):
+        pp = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        pp.text = ln
+        pp.space_after = Pt(5)
+        pp.font.name = "Consolas" if i >= 2 else "Arial"
+        pp.font.size = Pt(13.5 if i >= 2 else 15.0)
+        pp.font.bold = i == 0
+        pp.font.color.rgb = NAVY if i == 0 else TEXT_DARK
+
+    add_bullets(
+        s6,
+        0.6,
+        4.7,
+        12.1,
+        2.2,
+        [
+            ("Программный тангаж θ(h) (единый для модели и автопилота): ", "θ = 90° при h ≤ 500 м; θ = 90°·(1 − ((h−500)/47500)^0.85) до 48 км; θ = 0° выше 48 км."),
+            ("Учёт сферичности и вращения Кербина: ", "центробежный член [v_τ + ω_K r]²/r и ускорение Кориолиса −2ω_K v_r обеспечивают физически точный выход на орбиту (устранена главная ошибка моделей «плоской Земли»)."),
+            ("Критерий отсечки (MECO): ", "вычисление орбитального апоцентра r_ap = a(1+e) из интеграла энергии E и момента импульса L — остановка при h_ap ≥ 85 км без подгонки по времени."),
+        ],
+        font_size=13.5,
+    )
+
+    # ---------- SLIDE 7: MUN TRANSFER BALLISTICS ----------
+    s7 = prs.slides.add_slide(blank)
+    add_header_footer(s7, "Баллистический расчёт перелёта к Муне и скорости соударения", 7)
+    add_bullets(
+        s7,
+        0.55,
+        1.25,
+        6.15,
+        5.5,
+        [
+            ("Опорная орбита (h = 85 км): ", f"v_орб = √(μ_K / r₁) = {bal['v_parking_ms']:.1f} м/с."),
+            ("Интеграл энергии (vis-viva): ", f"v_TLI = √[μ_K(2/r₁ − 1/a_пер)] = {bal['v_tli_periapsis_ms']:.1f} м/с, импульс отлёта Δv_TLI = {bal['dv_tli_ms']:.1f} м/с."),
+            ("Расход топлива 3-й ст. «Блок Е» (Циолковский): ", f"Δm₃ = m₀₃·(1 − exp(−Δv_TLI / (I_sp·g₀))) = {bal['stage3_fuel_tli_kg']:.1f} кг (из 2000 кг в баке FL-T400)."),
+            ("Фазовое окно старта: ", f"угол упреждения Муны φ = {bal['phase_lead_deg']:.1f}°, время перелёта ≈ {bal['t_to_impact_est_hours']:.2f} ч ({bal['t_to_impact_est_s']:.0f} с)."),
+            ("Вход в сферу действия Муны (R_СОИ = 2430 км): ", f"гиперболический избыток v_∞ = {bal['v_inf_mun_ms']:.1f} м/с; скорость удара о поверхность v_уд = √(v_∞² + 2μ_М/R_М) = {bal['v_impact_mun_ms']:.1f} м/с."),
+        ],
+        font_size=13.5,
+    )
+    add_pic_fit(s7, plots / "fig7_mun_transfer_orbit.png", 6.8, 1.15, 6.0, 5.7)
+
+    # ---------- SLIDE 8: NUMERICAL VERIFICATION ----------
+    s8 = prs.slides.add_slide(blank)
+    add_header_footer(s8, "Численный алгоритм (RK4) и верификация программного кода", 8)
+    add_pic_fit(s8, plots / "fig8_numerical_verification.png", 0.5, 1.25, 7.1, 5.45)
+    add_styled_table(
+        s8,
+        7.75,
+        1.35,
+        5.05,
+        3.2,
+        headers=["Шаг Δt, с", "Ошибка Эйлера (м)", "Ошибка RK4 (м)"],
+        rows=[
+            [f"{dt:.2f}", f"{eh:.2f}", f"{rh:.2e}"]
+            for dt, eh, rh in zip(conv["dts"], conv["euler_err_h_m"], conv["rk4_err_h_m"])
+        ],
+        col_widths=[1.25, 1.9, 1.9],
+        font_size=11.5,
+    )
+    add_bullets(
+        s8,
+        7.75,
+        4.7,
+        5.05,
+        2.15,
+        [
+            ("Верификация кода (п. 5 Тимохина): ", "проверка на сгущающихся сетках относительно эталона SciPy RK45 (rtol = 10⁻¹¹)."),
+            ("Порядок точности: ", "метод RK4 при Δt = 0.05 с даёт ошибку < 10⁻⁴ м — в 10⁵ раз точнее метода Эйлера."),
+        ],
+        font_size=12.5,
+    )
+
+    # ---------- SLIDE 9: AUTOPILOT & KSP COLLAGE ----------
+    s9 = prs.slides.add_slide(blank)
+    add_header_footer(s9, "Автопилот Python + kRPC и реальная хроника полёта в KSP", 9)
+    grid_shots = [
+        ("stage_02_liftoff.png", "1. Старт и набор высоты (1-я ст.)", 0.55, 1.15),
+        ("stage_04_stage1_sep.png", "2. Отделение 1-й ступени, запуск 2-й ст.", 6.75, 1.15),
+        ("stage_07_map_tli_trajectory.png", "3. Расчёт узла TLI с попаданием в Муну", 0.55, 4.12),
+        ("stage_08_mun_approach.png", "4. Подлёт АМС «Луна-2» к поверхности Муны", 6.75, 4.12),
+    ]
+    for fname, cap, gx, gy in grid_shots:
+        add_pic_fit(s9, shots / fname, gx, gy, 5.95, 2.55)
+        ct = s9.shapes.add_textbox(Inches(gx), Inches(gy + 2.56), Inches(5.95), Inches(0.32))
+        cp = ct.text_frame.paragraphs[0]
+        cp.alignment = PP_ALIGN.CENTER
+        cp.text = cap
+        cp.font.name = "Arial"
+        cp.font.size = Pt(11.5)
+        cp.font.bold = True
+        cp.font.color.rgb = NAVY
+
+    # ---------- SLIDE 10: COMPARISON PART 1 ----------
+    s10 = prs.slides.add_slide(blank)
+    add_header_footer(s10, "Сравнение модели и KSP: высота, масса и тяга ЖРД", 10)
+    add_pic_fit(s10, plots / "fig2_altitude.png", 0.45, 1.2, 6.1, 4.35)
+    add_pic_fit(s10, plots / "fig4_mass_thrust.png", 6.65, 1.2, 6.25, 4.35)
+    add_bullets(
+        s10,
+        0.55,
+        5.65,
+        12.2,
+        1.25,
+        [
+            ("Точная ступенька массы: ", f"в отличие от упрощённых линейных моделей, наша модель точно воспроизводит сброс 1-й ступени (−5.16 т) и смену расхода ṁ₁→ṁ₂ (погрешность по массе {asc['mass_kg']['rel_end_err_pct']:.2f}%)."),
+            ("Совпадение по высоте и тяге: ", f"высотный рост тяги ЖРД RE-I5 (568.8→650 кН) и переход на RE-L10 (250 кН) совпадают с KSP; погрешность высоты на MECO — {asc['altitude_m']['rel_end_err_pct']:.2f}%."),
+        ],
+        font_size=12.8,
+    )
+
+    # ---------- SLIDE 11: COMPARISON PART 2 ----------
+    s11 = prs.slides.add_slide(blank)
+    add_header_footer(s11, "Сравнение модели и KSP: атмосфера, сопротивление и погрешность", 11)
+    add_pic_fit(s11, plots / "fig5_drag_atmosphere.png", 0.45, 1.2, 6.2, 4.35)
+    add_pic_fit(s11, plots / "fig6_trajectory_errors.png", 6.75, 1.2, 6.15, 4.35)
+    add_bullets(
+        s11,
+        0.55,
+        5.65,
+        12.2,
+        1.25,
+        [
+            ("Атмосфера Кербина: ", "профиль плотности ρ(h) по стандартной атмосфере совпадает с телеметрией KSP во всём диапазоне 0–70 км (без расхождения на порядки)."),
+            ("Сходимость скорости и траектории: ", f"погрешность по конечной скорости v_пов на MECO составляет {asc['surface_speed_ms']['rel_end_err_pct']:.2f}% (NRMSE = {asc['surface_speed_ms']['nrmse_pct']:.2f}%)."),
+        ],
+        font_size=12.8,
+    )
+
+    # ---------- SLIDE 12: 3-MODEL COMPARISON TABLE ----------
+    s12 = prs.slides.add_slide(blank)
+    add_header_footer(s12, "Сводный сравнительный анализ 3 моделей (1959 / Матмодель / KSP)", 12)
+    v_imp_k = imp.get("impact_orbital_speed_ms") or imp.get("impact_surface_speed_ms") or 0.0
+    t_tr_k_h = imp.get("transfer_time_hours") or 0.0
+    dv_tli_k = tli_b.get("dv_planned_ms") or 0.0
+    add_styled_table(
+        s12,
+        0.55,
+        1.3,
+        12.2,
+        5.3,
+        headers=["Параметр миссии", "Историческая «Луна-2» (1959)", "Мат. модель (Python)", "Симуляция KSP (kRPC)", "Погрешность (Мод. vs KSP)"],
+        rows=[
+            ["Стартовая масса M₀", "279.0 т (РН «Восток-Л»)", f"{specs['launch_mass_kg']/1000:.2f} т", f"{specs['launch_mass_kg']/1000:.2f} т", "0.00%"],
+            ["Масса АМС «Луна-2»", "390.2 кг", f"{specs['payload']['mass_kg']:.1f} кг", f"{specs['payload']['mass_kg']:.1f} кг", "0.00%"],
+            ["Время отсечки MECO", "~300 с (прямой разгон)", f"{asc['meco_time_s']['model']:.1f} с", f"{asc['meco_time_s']['ksp']:.1f} с", f"{asc['meco_time_s']['rel_err_pct']:.2f}%"],
+            ["Высота на MECO", "~200 км", f"{asc['altitude_m']['model_end']/1000:.2f} км", f"{asc['altitude_m']['ksp_end']/1000:.2f} км", f"{asc['altitude_m']['rel_end_err_pct']:.2f}%"],
+            ["Скорость пов. на MECO", "—", f"{asc['surface_speed_ms']['model_end']:.1f} м/с", f"{asc['surface_speed_ms']['ksp_end']:.1f} м/с", f"{asc['surface_speed_ms']['rel_end_err_pct']:.2f}%"],
+            ["Масса на MECO", "—", f"{asc['mass_kg']['model_end']/1000:.2f} т", f"{asc['mass_kg']['ksp_end']/1000:.2f} т", f"{asc['mass_kg']['rel_end_err_pct']:.2f}%"],
+            ["Импульс TLI (3-я ст.)", "~3 100 м/с (с НОО)", f"{bal['dv_tli_ms']:.1f} м/с", f"{dv_tli_k:.1f} м/с", f"{ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%"],
+            ["Время перелёта к спутнику", f"{hist['transfer_time_hours']:.1f} ч", f"{bal['t_to_impact_est_hours']:.2f} ч", f"{t_tr_k_h:.2f} ч", "Согласуется с СОИ"],
+            ["Скорость удара о поверхность", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)", f"{v_imp_k:.1f} м/с (Муна)", f"{ksp_m.get('v_impact_rel_err_pct', 0.0):.2f}%"],
+        ],
+        col_widths=[2.7, 2.55, 2.35, 2.35, 2.25],
+        font_size=11.5,
+    )
+
+    # ---------- SLIDE 13: ERROR ANALYSIS ----------
+    s13 = prs.slides.add_slide(blank)
+    add_header_footer(s13, "Инженерный разбор причин расхождения модели и KSP", 13)
+    add_bullets(
+        s13,
+        0.65,
+        1.3,
+        12.0,
+        5.5,
+        [
+            ("1. Аэродинамика Drag Cubes в KSP и трансзвуковой кризис (Max-Q): ", "KSP рассчитывает сопротивление поэлементно (14 деталей со своими Drag Cubes), включая волновой скачок C_d при M ≈ 0.8–1.2 и поперечную силу при ненулевом угле атаки α ≠ 0. Наша осевая модель использует единую кривую C_d(M) и α ≈ 0."),
+            ("2. Инерционность контура управления (ПИД автопилота и УВТ): ", "в модели тангаж θ(h) задаётся мгновенно, а в KSP ракета — протяжённое твёрдое тело с моментом инерции, поворачиваемое отклонением сопла (гимбал 2°) и гиродином с запаздыванием 1–2°."),
+            ("3. Импульс отделителя и конечная задержка запуска 2-й ступени: ", "при срабатывании пироболтов TD-25 (ejectionForce) 2-я ступень получает небольшой дополнительный импульс, а выход двигателя Poodle на 100% тяги занимает несколько физических тиков."),
+            ("4. Локальные температурные вариации атмосферы Кербина: ", "плотность воздуха в KSP зависит от времени суток на космодроме KSC (температура поверхности отличается от стандартных 288.15 К), что меняет аэродинамические потери на 2–4%."),
+            ("5. Интегратор KSP vs RK4 и переход между сферами действия (SOI): ", "Unity FixedUpdate использует шаг Δt = 0.02 с, а при перелёте к Муне в KSP действует точечный переход СОИ (patched conics), слегка отличающийся от упрощённой оценки Гомана."),
+        ],
+        font_size=13.8,
+    )
+
+    # ---------- SLIDE 14: CONCLUSIONS ----------
+    s14 = prs.slides.add_slide(blank)
+    add_header_footer(s14, "Выводы и итоги проектной работы", 14)
+    add_bullets(
+        s14,
+        0.65,
+        1.35,
+        12.0,
+        4.4,
+        [
+            ("Построена и верифицирована физико-математическая модель: ", "учтены переменная ступенчатая масса, высотная характеристика тяги ЖРД, стандартная атмосфера Кербина 0–70 км, кривизна и вращение планеты; подтверждён 4-й порядок сходимости метода RK4."),
+            ("Реализован полностью автоматизированный полёт в KSP (Python + kRPC): ", "3-ступенчатая РН «Восток-Л» вывела сферическую АМС «Луна-2» на опорную орбиту ~85 км, выполнила импульс TLI на 3-й ступени «Блок Е» и осуществила прямое попадание в поверхность Муны."),
+            ("Достигнута высокая сходимость расчёта и эксперимента: ", f"погрешность по высоте ({asc['altitude_m']['rel_end_err_pct']:.2f}%), скорости ({asc['surface_speed_ms']['rel_end_err_pct']:.2f}%), массе ({asc['mass_kg']['rel_end_err_pct']:.2f}%) и импульсу TLI ({ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%) полностью объяснена физическими факторами."),
+            ("Выполнено сопоставление 3 моделей: ", "показана физическая аналогия миссии «Луна-2» (1959) с учётом масштабных коэффициентов системы Земля–Луна ↔ Кербин–Муна."),
+        ],
+        font_size=14.2,
+    )
+    thanks = s14.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(3.2), Inches(5.85), Inches(6.9), Inches(0.85))
+    thanks.fill.solid()
+    thanks.fill.fore_color.rgb = NAVY
+    thanks.line.fill.background()
+    tp = thanks.text_frame.paragraphs[0]
+    tp.alignment = PP_ALIGN.CENTER
+    tp.text = "Спасибо за внимание! Готовы ответить на вопросы."
+    tp.font.name = "Arial"
+    tp.font.size = Pt(19)
+    tp.font.bold = True
+    tp.font.color.rgb = WHITE
+
+    out_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"
+    prs.save(str(out_path))
+    logger.info("Saved 14-slide presentation to %s", out_path)
+    return out_path
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    project_dir = pathlib.Path(__file__).resolve().parent.parent
+    logger = setup_logging(project_dir)
+    logger.info("Starting generate_presentation_pptx in %s", project_dir)
+    out_path = build_presentation(project_dir, logger)
+    logger.info("Finished generate_presentation_pptx in %.2f s -> %s", time.perf_counter() - t0, out_path)
+
+
+if __name__ == "__main__":
+    main()

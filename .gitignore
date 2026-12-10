@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+logs/*.log
+screenshots/video_frames/
+ksp/SuppressWhatsNew.dll
+.DS_Store
+Thumbs.db

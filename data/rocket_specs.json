@@ -1,0 +1,94 @@
+{
+  "ship_name": "Luna2_VostokL",
+  "ksp_version": "1.12.3",
+  "total_height_m": 15.683,
+  "core_diameter_m": 2.5,
+  "cross_section_m2": 4.90874,
+  "launch_mass_kg": 35140.0,
+  "launch_twr_sl": 1.6499,
+  "total_dv_vac_ms": 8346.7,
+  "payload": {
+    "name": "АМС «Луна-2» (ПС-1 + контроллер + гиродин + АКБ)",
+    "mass_kg": 300.0,
+    "parts": [
+      "probeCoreHex_v2",
+      "probeCoreSphere_v2",
+      "advSasModule",
+      "batteryBank"
+    ]
+  },
+  "stage1": {
+    "name": "1-я ступень (Стартовый блок РН «Восток-Л»)",
+    "dry_mass_kg": 5160.0,
+    "fuel_mass_kg": 16000.0,
+    "wet_mass_kg": 21160.0,
+    "initial_vessel_mass_kg": 35140.0,
+    "burn_time_s": 77.2462,
+    "dv_vac_ms": 1906.6,
+    "engine": {
+      "part_name": "engineLargeSkipper_v2",
+      "thrust_vac_n": 650000.0,
+      "thrust_sl_n": 568750.0,
+      "isp_vac_s": 320.0,
+      "isp_sl_s": 280.0,
+      "mdot_kg_s": 207.1298557611417
+    },
+    "parts": [
+      "Decoupler_2",
+      "Rockomax32_BW",
+      "engineLargeSkipper_v2"
+    ]
+  },
+  "stage2": {
+    "name": "2-я ступень (Маршевый центральный блок)",
+    "dry_mass_kg": 2890.0,
+    "fuel_mass_kg": 8000.0,
+    "wet_mass_kg": 10890.0,
+    "initial_vessel_mass_kg": 13980.0,
+    "burn_time_s": 109.8345,
+    "dv_vac_ms": 2914.8,
+    "engine": {
+      "part_name": "liquidEngine2-2_v2",
+      "thrust_vac_n": 250000.0,
+      "thrust_sl_n": 64285.71428571428,
+      "isp_vac_s": 350.0,
+      "isp_sl_s": 90.0,
+      "mdot_kg_s": 72.8368723555663
+    },
+    "parts": [
+      "Decoupler_1",
+      "largeAdapter",
+      "Rockomax16_BW",
+      "liquidEngine2-2_v2"
+    ]
+  },
+  "stage3": {
+    "name": "3-я ступень (Разгонный блок «Е» для перелёта к Муне)",
+    "dry_mass_kg": 790.0,
+    "fuel_mass_kg": 2000.0,
+    "wet_mass_kg": 2790.0,
+    "initial_vessel_mass_kg": 3090.0,
+    "burn_time_s": 112.7765,
+    "dv_vac_ms": 3525.4,
+    "engine": {
+      "part_name": "liquidEngine3_v2",
+      "thrust_vac_n": 60000.0,
+      "thrust_sl_n": 14782.608695652174,
+      "isp_vac_s": 345.0,
+      "isp_sl_s": 85.0,
+      "mdot_kg_s": 17.734195008311797
+    },
+    "parts": [
+      "Decoupler_1",
+      "fuelTank",
+      "liquidEngine3_v2"
+    ]
+  },
+  "gravity_turn": {
+    "turn_start_altitude_m": 500.0,
+    "turn_end_altitude_m": 48000.0,
+    "turn_exponent": 0.85,
+    "target_apoapsis_m": 85000.0,
+    "stage1_sep_delay_s": 0.5
+  }
+}

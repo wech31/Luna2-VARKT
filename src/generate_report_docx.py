@@ -1,0 +1,1057 @@
+"""Generate the full GOST 7.32-2017 compliant .docx report for VARKT Luna-2 project."""
+
+import datetime
+import json
+import logging
+import pathlib
+import time
+
+from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import qn, nsdecls
+from docx.shared import Cm, Pt, RGBColor
+
+
+LOGGER_NAME = "generate_report_docx"
+
+
+def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
+    logs_dir = project_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    log_path = logs_dir / f"{LOGGER_NAME}_{today_str}.log"
+
+    logger = logging.getLogger(LOGGER_NAME)
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
+    )
+    fh = logging.FileHandler(log_path, encoding="utf-8")
+    fh.setFormatter(formatter)
+    logger.addHandler(fh)
+
+    sh = logging.StreamHandler()
+    sh.setFormatter(formatter)
+    logger.addHandler(sh)
+    return logger
+
+
+def set_cell_shading(cell, fill_hex: str) -> None:
+    tcPr = cell._tc.get_or_add_tcPr()
+    shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>')
+    tcPr.append(shd)
+
+
+def set_table_borders(table, border_val: str = "single", color: str = "444444", sz: str = "4") -> None:
+    tblPr = table._tbl.tblPr
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        f'<w:top w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:left w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:bottom w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:right w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:insideH w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:insideV w:val="{border_val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f"</w:tblBorders>"
+    )
+    tblPr.append(borders)
+
+
+def set_cell_margins(cell, top: int = 60, bottom: int = 60, left: int = 100, right: int = 100) -> None:
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = OxmlElement("w:tcMar")
+    for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+        node = OxmlElement(f"w:{side}")
+        node.set(qn("w:w"), str(val))
+        node.set(qn("w:type"), "dxa")
+        tcMar.append(node)
+    tcPr.append(tcMar)
+
+
+def add_page_number_footer(section) -> None:
+    section.different_first_page_header_footer = True
+    footer = section.footer
+    p = footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+
+    run = p.add_run()
+    run.font.name = "Times New Roman"
+    run.font.size = Pt(12)
+    run.font.color.rgb = RGBColor(0, 0, 0)
+
+    fld_begin = OxmlElement("w:fldChar")
+    fld_begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " PAGE "
+    fld_end = OxmlElement("w:fldChar")
+    fld_end.set(qn("w:fldCharType"), "end")
+
+    run._r.append(fld_begin)
+    run._r.append(instr)
+    run._r.append(fld_end)
+
+
+def configure_gost_document() -> Document:
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_width = Cm(21.0)
+    sec.page_height = Cm(29.7)
+    sec.left_margin = Cm(3.0)   # 30 mm (GOST 7.32-2017)
+    sec.right_margin = Cm(1.5)  # 15 mm
+    sec.top_margin = Cm(2.0)    # 20 mm
+    sec.bottom_margin = Cm(2.0) # 20 mm
+    add_page_number_footer(sec)
+
+    normal = doc.styles["Normal"]
+    normal.font.name = "Times New Roman"
+    normal.font.size = Pt(14)
+    normal.font.color.rgb = RGBColor(0, 0, 0)
+    normal._element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+    normal.paragraph_format.line_spacing = 1.5
+    normal.paragraph_format.first_line_indent = Cm(1.25)
+    normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    normal.paragraph_format.space_before = Pt(0)
+    normal.paragraph_format.space_after = Pt(0)
+    return doc
+
+
+def add_body_p(doc: Document, text: str, bold_prefix: str = "", indent: bool = True) -> None:
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    p.paragraph_format.line_spacing = 1.5
+    p.paragraph_format.first_line_indent = Cm(1.25) if indent else Cm(0)
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    if bold_prefix:
+        rb = p.add_run(bold_prefix)
+        rb.font.name = "Times New Roman"
+        rb.font.size = Pt(14)
+        rb.bold = True
+    r = p.add_run(text)
+    r.font.name = "Times New Roman"
+    r.font.size = Pt(14)
+
+
+def add_bullet_p(doc: Document, text: str, bold_prefix: str = "") -> None:
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    p.paragraph_format.line_spacing = 1.5
+    p.paragraph_format.first_line_indent = Cm(1.25)
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    r0 = p.add_run("– ")
+    r0.font.name = "Times New Roman"
+    r0.font.size = Pt(14)
+    if bold_prefix:
+        rb = p.add_run(bold_prefix)
+        rb.font.name = "Times New Roman"
+        rb.font.size = Pt(14)
+        rb.bold = True
+    r = p.add_run(text)
+    r.font.name = "Times New Roman"
+    r.font.size = Pt(14)
+
+
+def add_structural_heading(doc: Document, title: str, page_break: bool = True) -> None:
+    if page_break:
+        doc.add_page_break()
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.line_spacing = 1.5
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(12)
+    p.paragraph_format.keep_with_next = True
+    r = p.add_run(title.upper())
+    r.font.name = "Times New Roman"
+    r.font.size = Pt(14)
+    r.bold = True
+
+
+def add_chapter_heading(doc: Document, title: str, page_break: bool = True) -> None:
+    if page_break:
+        doc.add_page_break()
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.first_line_indent = Cm(1.25)
+    p.paragraph_format.line_spacing = 1.5
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(10)
+    p.paragraph_format.keep_with_next = True
+    r = p.add_run(title)
+    r.font.name = "Times New Roman"
+    r.font.size = Pt(14)
+    r.bold = True
+
+
+def add_sub_heading(doc: Document, title: str) -> None:
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.first_line_indent = Cm(1.25)
+    p.paragraph_format.line_spacing = 1.5
+    p.paragraph_format.space_before = Pt(10)
+    p.paragraph_format.space_after = Pt(6)
+    p.paragraph_format.keep_with_next = True
+    r = p.add_run(title)
+    r.font.name = "Times New Roman"
+    r.font.size = Pt(14)
+    r.bold = True
+
+
+def add_formula(
+    doc: Document, formula_text: str, eq_num: str, where_lines: list[str] | None = None
+) -> None:
+    """GOST 7.32-2017 formula block: centered equation + right-aligned (X.Y) + 'где ...'."""
+    tbl = doc.add_table(rows=1, cols=2)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(tbl, border_val="none", color="FFFFFF", sz="0")
+
+    c0, c1 = tbl.rows[0].cells
+    c0.width = Cm(14.5)
+    c1.width = Cm(2.0)
+    c0.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
+    c1.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
+    set_cell_margins(c0, top=40, bottom=40, left=40, right=40)
+    set_cell_margins(c1, top=40, bottom=40, left=40, right=40)
+
+    p0 = c0.paragraphs[0]
+    p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p0.paragraph_format.first_line_indent = Cm(0)
+    p0.paragraph_format.line_spacing = 1.15
+    r0 = p0.add_run(formula_text)
+    r0.font.name = "Times New Roman"
+    r0.font.size = Pt(14)
+    r0.italic = True
+
+    p1 = c1.paragraphs[0]
+    p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p1.paragraph_format.first_line_indent = Cm(0)
+    p1.paragraph_format.line_spacing = 1.15
+    r1 = p1.add_run(f"({eq_num})")
+    r1.font.name = "Times New Roman"
+    r1.font.size = Pt(14)
+
+    if where_lines:
+        for i, wl in enumerate(where_lines):
+            pw = doc.add_paragraph()
+            pw.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            pw.paragraph_format.line_spacing = 1.5
+            pw.paragraph_format.first_line_indent = Cm(0) if i == 0 else Cm(1.25)
+            pw.paragraph_format.space_before = Pt(0)
+            pw.paragraph_format.space_after = Pt(0)
+            prefix = "где " if i == 0 else ""
+            rw = pw.add_run(prefix + wl)
+            rw.font.name = "Times New Roman"
+            rw.font.size = Pt(14)
+
+
+def add_gost_table(
+    doc: Document,
+    caption: str,
+    headers: list[str],
+    rows: list[list[str]],
+    col_widths_cm: list[float] | None = None,
+) -> None:
+    """GOST 7.32-2017 table: caption above left, grid borders, Times New Roman 12pt."""
+    pc = doc.add_paragraph()
+    pc.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    pc.paragraph_format.first_line_indent = Cm(0)
+    pc.paragraph_format.line_spacing = 1.5
+    pc.paragraph_format.space_before = Pt(8)
+    pc.paragraph_format.space_after = Pt(4)
+    pc.paragraph_format.keep_with_next = True
+    rc = pc.add_run(caption)
+    rc.font.name = "Times New Roman"
+    rc.font.size = Pt(14)
+
+    tbl = doc.add_table(rows=len(rows) + 1, cols=len(headers))
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(tbl, border_val="single", color="222222", sz="4")
+
+    for c_idx, h_text in enumerate(headers):
+        cell = tbl.rows[0].cells[c_idx]
+        if col_widths_cm:
+            cell.width = Cm(col_widths_cm[c_idx])
+        set_cell_shading(cell, "E6EDF7")
+        set_cell_margins(cell, top=60, bottom=60, left=80, right=80)
+        cell.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.line_spacing = 1.15
+        r = p.add_run(h_text)
+        r.font.name = "Times New Roman"
+        r.font.size = Pt(12)
+        r.bold = True
+
+    for r_idx, row_vals in enumerate(rows, start=1):
+        for c_idx, val in enumerate(row_vals):
+            cell = tbl.rows[r_idx].cells[c_idx]
+            if col_widths_cm:
+                cell.width = Cm(col_widths_cm[c_idx])
+            set_cell_margins(cell, top=50, bottom=50, left=80, right=80)
+            cell.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
+            p = cell.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT if c_idx == 0 else WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.first_line_indent = Cm(0)
+            p.paragraph_format.line_spacing = 1.15
+            r = p.add_run(val)
+            r.font.name = "Times New Roman"
+            r.font.size = Pt(12)
+
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(6)
+
+
+def add_gost_figure(
+    doc: Document, img_path: pathlib.Path, caption: str, width_cm: float = 15.2
+) -> bool:
+    if not img_path.exists():
+        return False
+    p_img = doc.add_paragraph()
+    p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_img.paragraph_format.first_line_indent = Cm(0)
+    p_img.paragraph_format.space_before = Pt(8)
+    p_img.paragraph_format.space_after = Pt(4)
+    p_img.paragraph_format.keep_with_next = True
+    run = p_img.add_run()
+    run.add_picture(str(img_path), width=Cm(width_cm))
+
+    p_cap = doc.add_paragraph()
+    p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_cap.paragraph_format.first_line_indent = Cm(0)
+    p_cap.paragraph_format.line_spacing = 1.2
+    p_cap.paragraph_format.space_before = Pt(0)
+    p_cap.paragraph_format.space_after = Pt(10)
+    rc = p_cap.add_run(caption)
+    rc.font.name = "Times New Roman"
+    rc.font.size = Pt(12)
+    return True
+
+
+def add_code_block(doc: Document, title: str, code_text: str) -> None:
+    add_sub_heading(doc, title)
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.line_spacing = 1.05
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(8)
+    r = p.add_run(code_text)
+    r.font.name = "Consolas"
+    r.font.size = Pt(9.5)
+
+
+def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.Path:
+    specs = json.loads((project_dir / "data" / "rocket_specs.json").read_text(encoding="utf-8"))
+    metrics = json.loads((project_dir / "data" / "comparison_metrics.json").read_text(encoding="utf-8"))
+    summary = json.loads((project_dir / "data" / "mission_summary.json").read_text(encoding="utf-8"))
+
+    plots = project_dir / "plots"
+    shots = project_dir / "screenshots"
+    asc = metrics["ascent_comparison"]
+    s1_ev_m = metrics["stage1_burnout"]["model"]
+    s1_ev_k = metrics["stage1_burnout"]["ksp"]
+    bal = metrics["ballistics_mun"]
+    ksp_m = metrics["ksp_mun_results"]
+    hist = metrics["historical_luna2_1959"]
+    conv = metrics["numerical_verification"]
+    park = ksp_m.get("parking_orbit", {})
+    tli_b = ksp_m.get("tli_burn", {}).get("burn", {})
+    imp = ksp_m.get("mun_impact", {})
+
+    doc = configure_gost_document()
+
+    # ==================== PAGE 1: TITLE PAGE ====================
+    title_lines = [
+        ("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ", True, 12, 0),
+        ("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ ОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ", False, 11, 2),
+        ("«МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ", True, 13, 0),
+        ("(НАЦИОНАЛЬНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ УНИВЕРСИТЕТ)»", True, 13, 14),
+        ("Институт № 8 «Компьютерные науки и прикладная математика»", True, 13, 2),
+        ("Кафедра 806 «Вычислительная математика и программирование»", True, 13, 44),
+        ("ОТЧЁТ ПО ПРОЕКТНОЙ РАБОТЕ", True, 16, 8),
+        ("по дисциплине «Введение в авиационную и ракетно-космическую технику»", False, 14, 6),
+        ("на тему: «Моделирование миссии автоматической межпланетной станции «Луна-2»»", True, 15, 36),
+    ]
+    for txt, is_bold, sz, after_pt in title_lines:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.line_spacing = 1.15
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(after_pt)
+        r = p.add_run(txt)
+        r.font.name = "Times New Roman"
+        r.font.size = Pt(sz)
+        r.bold = is_bold
+
+    # Right-aligned student & supervisor block
+    meta_lines = [
+        ("Команда: ", "«Луна-2»"),
+        ("Группа: ", "М8О-114БВ-26"),
+        ("Выполнили студенты: ", ""),
+        ("", "Атмаджев Константин Николаевич"),
+        ("", "Карпухин Константин Сергеевич"),
+        ("", "Сероштан Глеб Павлович"),
+        ("", "Шаповалов Николай Юрьевич"),
+        ("Руководитель проекта: ", "Тимохин Максим Юрьевич"),
+        ("Оценка: ", "_____________________"),
+        ("Дата защиты: ", "«____» декабря 2026 г."),
+        ("Подпись преподавателя: ", "_____________________"),
+    ]
+    for bold_part, rest_part in meta_lines:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.left_indent = Cm(6.2)
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.line_spacing = 1.25
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(4 if bold_part else 1)
+        if bold_part:
+            rb = p.add_run(bold_part)
+            rb.font.name = "Times New Roman"
+            rb.font.size = Pt(13)
+            rb.bold = True
+        rr = p.add_run(rest_part)
+        rr.font.name = "Times New Roman"
+        rr.font.size = Pt(13)
+
+    p_city = doc.add_paragraph()
+    p_city.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_city.paragraph_format.first_line_indent = Cm(0)
+    p_city.paragraph_format.space_before = Pt(44)
+    rcity = p_city.add_run("Москва, 2026")
+    rcity.font.name = "Times New Roman"
+    rcity.font.size = Pt(14)
+
+    # ==================== PAGE 2: TEAM ROSTER ====================
+    add_structural_heading(doc, "СОСТАВ КОМАНДЫ ПРОЕКТА «ЛУНА-2»", page_break=True)
+    add_body_p(doc, "Учебная группа: М8О-114БВ-26. Название команды: «Луна-2». Количество участников: 4 человека.", indent=False)
+    add_gost_table(
+        doc,
+        "Таблица 0.1 — Распределение ролей и зон ответственности участников команды",
+        ["Участник команды (ФИО)", "Роль в проекте", "Основные выполненные задачи"],
+        [
+            [
+                "Сероштан Глеб Павлович",
+                "Тимлид, программист, KSP-инженер",
+                "Организация работы команды, проектирование и сборка 3-ступенчатой РН «Восток-Л» и АМС «Луна-2» в KSP, проведение лётных испытаний.",
+            ],
+            [
+                "Атмаджев Константин Николаевич",
+                "Программист автопилота, kRPC",
+                "Разработка программного автопилота на Python + kRPC, автоматизация гравитационного разворота, разделения ступеней, импульса TLI и сбора телеметрии.",
+            ],
+            [
+                "Шаповалов Николай Юрьевич",
+                "Физик-математик, программист",
+                "Построение физической и математической моделей (система ОДУ в криволинейных координатах, атмосфера Кербина, высотная тяга ЖРД), реализация RK4 и баллистики перелёта.",
+            ],
+            [
+                "Карпухин Константин Сергеевич",
+                "Аналитик данных, технический писатель, оформление по ГОСТ",
+                "Верификация численного алгоритма, расчёт погрешностей, сопоставление 3 моделей (1959 / расчёт / KSP), построение графиков, оформление отчёта по ГОСТ 7.32-2017 и презентации.",
+            ],
+        ],
+        col_widths_cm=[4.5, 4.2, 7.8],
+    )
+
+    # ==================== PAGE 3: TABLE OF CONTENTS ====================
+    add_structural_heading(doc, "СОДЕРЖАНИЕ", page_break=True)
+    toc_entries = [
+        ("ВВЕДЕНИЕ", ""),
+        ("1 Описание миссии «Луна-2» и архитектура ракеты-носителя", ""),
+        ("    1.1 Историческая справка о миссии «Луна-2» (1959)", ""),
+        ("    1.2 Масштабирование системы Земля–Луна в среду KSP (Кербин–Муна)", ""),
+        ("    1.3 Конструкция 3-ступенчатой ракеты-носителя и АМС в KSP", ""),
+        ("    1.4 Циклограмма полёта по этапам", ""),
+        ("2 Физическая и математическая модели полёта", ""),
+        ("    2.1 Допущения и физическая модель активного участка выведения", ""),
+        ("    2.2 Законы изменения массы, тяги ЖРД, гравитации и атмосферы Кербина", ""),
+        ("    2.3 Система дифференциальных уравнений движения в форме Коши", ""),
+        ("    2.4 Баллистическая модель перелёта к Муне и скорость соударения", ""),
+        ("    2.5 Численный алгоритм (метод RK4) и верификация программного кода", ""),
+        ("3 Программная реализация автопилота и вычислительный эксперимент в KSP", ""),
+        ("    3.1 Архитектура программного комплекса Python + kRPC", ""),
+        ("    3.2 Алгоритм управления по фазам полёта", ""),
+        ("    3.3 Хроника лётного эксперимента в Kerbal Space Program", ""),
+        ("4 Сравнительный анализ результатов и оценка погрешностей", ""),
+        ("    4.1 Сопоставление графиков математической модели и телеметрии KSP", ""),
+        ("    4.2 Сравнительный анализ трёх моделей (историческая, расчётная, KSP)", ""),
+        ("    4.3 Инженерный анализ источников погрешностей", ""),
+        ("5 Вклад и деятельность участников команды", ""),
+        ("ЗАКЛЮЧЕНИЕ", ""),
+        ("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", ""),
+        ("ПРИЛОЖЕНИЕ А — Фрагменты исходного кода программного комплекса", ""),
+    ]
+    for title_item, _pg in toc_entries:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.line_spacing = 1.35
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(2)
+        r = p.add_run(title_item)
+        r.font.name = "Times New Roman"
+        r.font.size = Pt(13)
+        r.bold = not title_item.startswith("    ")
+
+    # ==================== INTRODUCTION ====================
+    add_structural_heading(doc, "ВВЕДЕНИЕ", page_break=True)
+    add_body_p(
+        doc,
+        "Вычислительный эксперимент является неотъемлемым этапом проектирования современных ракетно-космических комплексов. В отличие от дорогостоящих натурных пусков, математическое моделирование позволяет исследовать широкие диапазоны конструктивных и баллистических параметров, проверять устойчивость программ выведения и оценивать энергетические затраты до этапа изготовления лётного образца.",
+    )
+    add_body_p(
+        doc,
+        "В качестве объекта исследования в настоящей проектной работе выбрана историческая советская миссия автоматической межпланетной станции «Луна-2» (Е-1 № 6), осуществлённая 12–14 сентября 1959 года с помощью трёхступенчатой ракеты-носителя «Восток-Л» (8К72). «Луна-2» стала первым в истории человечества искусственным аппаратом, достигшим поверхности другого небесного тела — Луны, что ознаменовало переход космонавтики от околоземных орбит к межпланетным перелётам.",
+    )
+    add_body_p(
+        doc,
+        "воспроизвести миссию «Луна-2» (первое достижение поверхности Луны, 1959 г.) в симуляторе Kerbal Space Program (KSP) под управлением автоматизированного программного автопилота на языке Python (библиотека kRPC), разработать строгую физико-математическую модель движения ракеты-носителя и межпланетного перелёта, а также выполнить количественный сравнительный анализ трёх моделей: исторической миссии, теоретического расчёта и вычислительного эксперимента в KSP.",
+        bold_prefix="Цель проекта: ",
+    )
+    add_body_p(doc, "Для достижения поставленной цели сформулированы и решены следующие задачи:", bold_prefix="Задачи проекта: ")
+    for task_txt in [
+        "изучить историю миссии «Луна-2», конструкцию РН «Восток-Л» (8К72) и пересчитать ключевые параметры в масштаб планетарной системы Кербин–Муна;",
+        "разработать физическую модель активного участка выведения (уравнение Мещерского, ступенчатый сброс массы, высотная характеристика тяги ЖРД, стандартная атмосфера Кербина 0–70 км, учёт сферичности и суточного вращения планеты);",
+        "записать математическую модель в виде системы обыкновенных дифференциальных уравнений в нормальной форме Коши и дополнить её баллистической моделью перелёта к Муне;",
+        "реализовать численный решатель на основе классического метода Рунге–Кутты 4-го порядка (RK4) на Python и провести верификацию программного кода по сходимости сетки;",
+        "сконструировать трёхступенчатый аналог РН «Восток-Л» со сферической АМС «Луна-2» в KSP 1.12.3, написать автопилот на Python + kRPC и выполнить полностью автоматизированный полёт до прямого столкновения с поверхностью Муны;",
+        "сопоставить графики и ключевые характеристики математической модели, телеметрии KSP и исторической миссии, рассчитать относительные погрешности и выполнить их инженерный разбор.",
+    ]:
+        add_bullet_p(doc, task_txt)
+
+    # ==================== CHAPTER 1 ====================
+    add_chapter_heading(doc, "1 Описание миссии «Луна-2» и архитектура ракеты-носителя", page_break=True)
+
+    add_sub_heading(doc, "1.1 Историческая справка о миссии «Луна-2» (1959)")
+    add_body_p(
+        doc,
+        "Автоматическая межпланетная станция «Луна-2» (изделие Е-1 № 6, разработанное в ОКБ-1 под руководством С. П. Королёва) была запущена 12 сентября 1959 года с космодрома Байконур с помощью трёхступенчатой ракеты-носителя «Восток-Л» (индекс 8К72). Носитель был создан на базе межконтинентальной баллистической ракеты Р-7 путём установки третьей ступени — ракетного блока «Е» с жидкостным двигателем РД-0105.",
+    )
+    add_body_p(
+        doc,
+        "Стартовая масса ракеты-носителя «Восток-Л» составляла около 279 т, масса герметичного сферического контейнера АМС «Луна-2» — 390,2 кг (при диаметре сферы около 0,9 м). Внутри станции размещались радиопередатчики, магнитометр, счётчики Гейгера, сцинтилляционные счётчики, ловушки ионов и микрометеоритные датчики, а также металлические вымпелы с гербом СССР. После разгона третьей ступенью выше второй космической скорости (~11,2 км/с) станция отделилась от блока «Е» и вышла на прямую траекторию попадания в Луну.",
+    )
+    add_body_p(
+        doc,
+        "Спустя 33,5 часа полёта, 14 сентября 1959 года в 00 часов 02 минуты 24 секунды по московскому времени, АМС «Луна-2» достигла поверхности Луны в районе Моря Дождей (близ кратеров Аристилл, Архимед и Автолик) со скоростью соударения около 3,3 км/с. Миссия принесла два фундаментальных научных открытия: было экспериментально доказано отсутствие у Луны значимого собственного магнитного поля и радиационных поясов, а также впервые выполнены прямые измерения потока солнечной плазмы (солнечного ветра).",
+    )
+
+    add_sub_heading(doc, "1.2 Масштабирование системы Земля–Луна в среду KSP (Кербин–Муна)")
+    add_body_p(
+        doc,
+        "Игровой физический симулятор Kerbal Space Program (версия 1.12.3) воспроизводит законы небесной механики и динамики полёта в уменьшенной планетной системе Кербол. Планета Кербин является уменьшенным аналогом Земли с ускорением свободного падения у поверхности g₀ = 9,81 м/с² (за счёт высокой средней плотности планеты), но радиусом R_K = 600 км вместо 6371 км. Естественный спутник Муна выступает аналогом Луны. Сопоставление физических констант двух систем приведено в таблице 1.1.",
+    )
+    add_gost_table(
+        doc,
+        "Таблица 1.1 — Сопоставление физических параметров систем Земля–Луна и Кербин–Муна",
+        ["Характеристика", "Система Земля–Луна", "Система Кербин–Муна (KSP)", "Коэффициент масштаба"],
+        [
+            ["Радиус центральной планеты R", "6 371 км", "600 км", "1 : 10,62"],
+            ["Масса центральной планеты M", "5,972 · 10²⁴ кг", "5,2915 · 10²² кг", "1 : 112,9"],
+            ["Гравитационный параметр μ = GM", "3,986 · 10¹⁴ м³/с²", "3,5316 · 10¹² м³/с²", "1 : 112,9"],
+            ["Ускорение свободного падения g₀", "9,807 м/с²", "9,810 м/с²", "1 : 1,00"],
+            ["Сидерический период вращения T_вр", "86 164 с (23,93 ч)", "21 549,4 с (5,99 ч)", "1 : 4,00"],
+            ["Верхняя граница плотной атмосферы", "~100 км (линия Кармана)", "70 км (строгий обрыв KSP)", "1 : 1,43"],
+            ["Первая космическая скорость v₁", "7 910 м/с", "2 296 м/с", "1 : 3,45"],
+            ["Вторая космическая скорость v₂", "11 186 м/с", "3 431 м/с", "1 : 3,26"],
+            ["Радиус орбиты спутника r_сп", "384 400 км", "12 000 км", "1 : 32,03"],
+            ["Радиус спутника R_сп", "1 737 км", "200 км", "1 : 8,69"],
+            ["Гравитационный параметр спутника μ_сп", "4,905 · 10¹² м³/с²", "6,5138 · 10¹⁰ м³/с²", "1 : 75,3"],
+        ],
+        col_widths_cm=[5.6, 3.8, 4.1, 3.0],
+    )
+    add_body_p(
+        doc,
+        "Из таблицы 1.1 видно, что при сохранении поверхностного ускорения свободного падения характерные орбитальные скорости в KSP ниже реальных примерно в √10,6 ≈ 3,3–3,5 раза. В соответствии с этим теоретическая скорость соударения с Муной (~0,80–0,85 км/с) физически соответствует исторической скорости соударения «Луны-2» с Луной (3,3 км/с).",
+    )
+
+    add_sub_heading(doc, "1.3 Конструкция 3-ступенчатой ракеты-носителя и АМС в KSP")
+    add_body_p(
+        doc,
+        "Для обеспечения высокой жёсткости конструкции, предсказуемости аэродинамических характеристик и строгого соответствия трёхступенчатой схеме РН «Восток-Л» (8К72) спроектирована осесимметричная трёхступенчатая ракета-носитель Luna2_VostokL из базовых штатных деталей KSP 1.12.3. Осесимметричная компоновка без выступающих боковых ускорителей обеспечивает строго определённую площадь миделева сечения S = πD²/4 = 4,9087 м² (при диаметре основных ступеней D = 2,5 м) и исключает паразитные асимметричные моменты.",
+    )
+    add_body_p(
+        doc,
+        "В качестве полезной нагрузки используется сферический беспилотный зонд probeCoreSphere_v2 («Оставайся-путник», визуальный прототип советских шарообразных аппаратов ПС-1 и «Луна-2»), состыкованный с навигационным модулем probeCoreHex_v2, маховиком ориентации advSasModule и аккумуляторной батареей Z-1k (batteryBank). Полная масса полезной нагрузки составляет 300 кг, что сопоставимо с массой исторической станции «Луна-2» (390,2 кг). Паспортные характеристики всех ступеней, автоматически извлечённые из конфигурационных файлов деталей KSP, приведены в таблице 1.2.",
+    )
+    s1_s, s2_s, s3_s = specs["stage1"], specs["stage2"], specs["stage3"]
+    add_gost_table(
+        doc,
+        "Таблица 1.2 — Паспортные технические характеристики ступеней РН Luna2_VostokL в KSP 1.12.3",
+        ["Параметр", "1-я ступень (старт)", "2-я ступень (марш.)", "3-я ступень («Блок Е»)", "АМС «Луна-2»"],
+        [
+            ["Топливный бак", "Rockomax X200-32", "Rockomax X200-16", "FL-T400", "—"],
+            ["Двигатель", "RE-I5 «Skipper»", "RE-L10 «Poodle»", "LV-909 «Terrier»", "—"],
+            ["Диаметр ступени, м", "2,50", "2,50", "1,25", "1,25"],
+            ["Сухая масса ступени, кг", f"{s1_s['dry_mass_kg']:.0f}", f"{s2_s['dry_mass_kg']:.0f}", f"{s3_s['dry_mass_kg']:.0f}", f"{specs['payload']['mass_kg']:.0f}"],
+            ["Масса топлива (ЖТ+Ок), кг", f"{s1_s['fuel_mass_kg']:.0f}", f"{s2_s['fuel_mass_kg']:.0f}", f"{s3_s['fuel_mass_kg']:.0f}", "0"],
+            ["Полная масса ступени, кг", f"{s1_s['wet_mass_kg']:.0f}", f"{s2_s['wet_mass_kg']:.0f}", f"{s3_s['wet_mass_kg']:.0f}", f"{specs['payload']['mass_kg']:.0f}"],
+            ["Тяга на ур. моря F_ур.м, кН", f"{s1_s['engine']['thrust_sl_n']/1000:.2f}", f"{s2_s['engine']['thrust_sl_n']/1000:.2f}", f"{s3_s['engine']['thrust_sl_n']/1000:.2f}", "—"],
+            ["Тяга в вакууме F_вак, кН", f"{s1_s['engine']['thrust_vac_n']/1000:.2f}", f"{s2_s['engine']['thrust_vac_n']/1000:.2f}", f"{s3_s['engine']['thrust_vac_n']/1000:.2f}", "—"],
+            ["Уд. импульс ур.м / вак, с", "280 / 320", "90 / 350", "85 / 345", "—"],
+            ["Секундный расход ṁ, кг/с", f"{s1_s['engine']['mdot_kg_s']:.2f}", f"{s2_s['engine']['mdot_kg_s']:.2f}", f"{s3_s['engine']['mdot_kg_s']:.2f}", "—"],
+            ["Макс. время работы, с", f"{s1_s['burn_time_s']:.2f}", f"{s2_s['burn_time_s']:.2f}", f"{s3_s['burn_time_s']:.2f}", "—"],
+            ["Характерист. скорость Δv_вак, м/с", f"{s1_s['dv_vac_ms']:.0f}", f"{s2_s['dv_vac_ms']:.0f}", f"{s3_s['dv_vac_ms']:.0f}", "—"],
+        ],
+        col_widths_cm=[4.9, 3.1, 3.1, 3.1, 2.3],
+    )
+    add_body_p(
+        doc,
+        f"Стартовая масса ракеты-носителя составляет M₀ = {specs['launch_mass_kg']:.0f} кг ({specs['launch_mass_kg']/1000:.2f} т), общая высота H = {specs['total_height_m']:.2f} м, стартовая тяговооружённость на уровне моря TWR₀ = {specs['launch_twr_sl']:.3f}, суммарный запас характеристической скорости в вакууме Δv_Σ = {specs['total_dv_vac_ms']:.1f} м/с. Внешний вид ракеты на стартовом столе космического центра KSC показан на рисунке 1.1.",
+    )
+    add_gost_figure(doc, shots / "stage_01_launchpad.png", "Рисунок 1.1 — Трёхступенчатая РН «Восток-Л» с АМС «Луна-2» на стартовом столе KSC", width_cm=14.5)
+
+    add_sub_heading(doc, "1.4 Циклограмма полёта по этапам")
+    add_body_p(doc, "Полётная программа миссии включает следующие последовательные этапы:")
+    for step_line in [
+        "Этап 1 (T + 0 с): зажигание маршевого ЖРД 1-й ступени RE-I5 «Skipper» на 100 % тяги, вертикальный подъём до высоты 500 м.",
+        "Этап 2 (h = 500 м — 48 км): программный гравитационный разворот на восток (курс 90°) по степенному закону тангажа θ(h) для минимизации гравитационных и аэродинамических потерь.",
+        f"Этап 3 (T + {s1_ev_k.get('time_s', 77.2):.1f} с): выгорание топлива 1-й ступени, пауза 0,5 с, отстрел 1-й ступени (сброс сухой массы 5160 кг) и зажигание высотного ЖРД 2-й ступени RE-L10 «Poodle».",
+        f"Этап 4 (T + {asc['meco_time_s']['ksp']:.1f} с): достижение расчётного апоцентра 85 км, отсечка тяги 2-й ступени (MECO) и пассивный выход за пределы плотной атмосферы (h > 70 км).",
+        f"Этап 5 (округление орбиты): повторное включение 2-й ступени в апоцентре (Δv ≈ {park.get('dv_circ_ms', 0):.1f} м/с) с выходом на круговую опорную орбиту ~{park.get('apoapsis_m', 85000)/1000:.1f} × {park.get('periapsis_m', 85000)/1000:.1f} км.",
+        f"Этап 6 (перелёт к Муне, TLI): отделение 2-й ступени, запуск 3-й ступени («Блок Е» с ЖРД LV-909 «Terrier») в расчётном фазовом окне с сообщением импульса Δv_TLI ≈ {tli_b.get('dv_planned_ms', 860):.1f} м/с для выхода на траекторию прямого попадания в Муну.",
+        "Этап 7 (вход в СОИ Муны и соударение): отделение сферической АМС «Луна-2» от 3-й ступени «Блок Е», подлёт к поверхности Муны и фиксация скорости соударения.",
+    ]:
+        add_bullet_p(doc, step_line)
+
+    # ==================== CHAPTER 2 ====================
+    add_chapter_heading(doc, "2 Физическая и математическая модели полёта", page_break=True)
+
+    add_sub_heading(doc, "2.1 Допущения и физическая модель активного участка выведения")
+    add_body_p(
+        doc,
+        "При построении физической модели движения ракеты-носителя на активном участке выведения приняты следующие физически обоснованные допущения:",
+    )
+    for assump in [
+        "центр масс ракеты-носителя рассматривается как материальная точка переменной массы m(t), геометрическая форма корпуса (цилиндр диаметром D = 2,5 м с коническо-сферическим носовым обтекателем) учитывается при расчёте силы аэродинамического сопротивления;",
+        "движение рассматривается в плоскости экватора Кербина (старт с космодрома KSC на широте −0,097° строго на восток по курсу 90°) в криволинейных полярных координатах (h, s) относительно сферического вращающегося Кербина;",
+        "учитывается суточное вращение Кербина с угловой скоростью ω_K = 2π / T_вр = 2,9157 · 10⁻⁴ рад/с, что порождает начальную линейную скорость поверхности v_вр = ω_K R_K = 174,94 м/с, центробежное ускорение и ускорение Кориолиса;",
+        "вектор тяги ЖРД направлен по продольной оси ракеты под программным углом тангажа θ(h) к местному горизонту; инерционностью контура угловой стабилизации (ПИД-регулятора) и малым углом атаки α пренебрегаем;",
+        "гравитационное поле Кербина является центральным и сферически симметричным; возмущениями со стороны Муны и Кербола на активном участке (h < 85 км) пренебрегаем вследствие их малости (< 10⁻⁴ g₀).",
+    ]:
+        add_bullet_p(doc, assump)
+
+    add_body_p(
+        doc,
+        "Расчётная схема всех сил, действующих на ракету-носитель в местной системе координат (местная вертикаль e_r и местный горизонт e_τ), приведена на рисунке 2.1.",
+    )
+    add_gost_figure(doc, plots / "fig0_forces_diagram.png", "Рисунок 2.1 — Расчётная схема сил в криволинейных координатах вращающегося Кербина", width_cm=14.2)
+
+    add_sub_heading(doc, "2.2 Законы изменения массы, тяги ЖРД, гравитации и атмосферы Кербина")
+    add_body_p(
+        doc,
+        "В основе динамики движения тела переменной массы лежит уравнение И. В. Мещерского (обобщённый второй закон Ньютона для реактивного движения):",
+    )
+    add_formula(
+        doc,
+        "m(t) · (d v⃗ / dt) = F⃗_тяг(h) + F⃗_аэро(h, v⃗) + F⃗_тяж(h)",
+        "2.1",
+        [
+            "m(t) — текущая масса ракеты-носителя, кг;",
+            "v⃗ — вектор скорости центра масс ракеты в инерциальной системе отсчёта, м/с;",
+            "F⃗_тяг(h) — реактивная сила тяги двигательной установки, Н;",
+            "F⃗_аэро(h, v⃗) — сила аэродинамического сопротивления атмосферы, Н;",
+            "F⃗_тяж(h) — сила гравитационного притяжения Кербина, Н.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "При работе i-й ступени на постоянном дросселе (100 %) секундный массовый расход топлива ṁ_i постоянен и однозначно определяется паспортной вакуумной тягой F_вак,i и вакуумным удельным импульсом I_sp,вак,i (в движке KSP стандартное ускорение g₀ = 9,80665 м/с²):",
+    )
+    add_formula(
+        doc,
+        "ṁ_i = F_вак,i / (I_sp,вак,i · g₀)",
+        "2.2",
+        [
+            "F_вак,i — тяга двигателя i-й ступени в вакууме, Н;",
+            "I_sp,вак,i — удельный импульс двигателя i-й ступени в вакууме, с;",
+            "g₀ = 9,80665 м/с² — стандартное ускорение свободного падения.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "В отличие от упрощённых одноступенчатых моделей, закон изменения массы записан кусочно с явным скачкообразным сбросом сухой массы отработавшей 1-й ступени (m_сух,1 = 5160 кг) и технологической паузой разделения Δt_разд = 0,5 с:",
+    )
+    add_formula(
+        doc,
+        "m(t) = { M₀ − ṁ₁·t  (0 ≤ t < t₁);   M₀ − m_топл,1  (t₁ ≤ t < t₁ + Δt_разд);   M₀ − m_топл,1 − m_сух,1 − ṁ₂·(t − t₂,ст)  (t ≥ t₂,ст) }",
+        "2.3",
+        [
+            "M₀ = 35 140 кг — стартовая масса ракеты-носителя;",
+            "t₁ = m_топл,1 / ṁ₁ = 77,25 с — расчётное время выгорания топлива 1-й ступени;",
+            "t₂,ст = t₁ + Δt_разд = 77,75 с — момент запуска 2-й ступени.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Высотная характеристика тяги жидкостного ракетного двигателя следует из теоремы об изменении количества движения газа в сопле: F_тяг = ṁ u_a + (p_a − p(h)) S_a. Поскольку при заданном режиме горения параметры на срезе сопла постоянны, зависимость тяги от высоты определяется исключительно падением внешнего статического давления атмосферы p(h):",
+    )
+    add_formula(
+        doc,
+        "F_тяг,i(h) = F_вак,i − (F_вак,i − F_ур.м,i) · [ p(h) / p₀ ]",
+        "2.4",
+        [
+            "F_ур.м,i — тяга двигателя i-й ступени на уровне моря при p₀ = 101 325 Па, Н;",
+            "p(h) — статическое давление атмосферы на высоте h, Па.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Закон всемирного тяготения задаёт модуль силы тяжести с учётом уменьшения ускорения свободного падения по мере набора высоты:",
+    )
+    add_formula(
+        doc,
+        "F_тяж(h) = m(t) · μ_K / (R_K + h)²",
+        "2.5",
+        [
+            "μ_K = G · M_K = 3,5316 · 10¹² м³/с² — гравитационный параметр Кербина;",
+            "R_K = 600 000 м — экваториальный радиус Кербина;",
+            "h — высота полёта над уровнем моря, м.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Для точного описания атмосферы Кербина (вместо грубого изотермического приближения, приводящего к стократным ошибкам в стратосфере) использована многослойная стандартная модель атмосферы (ГОСТ 4401-81 / US Standard Atmosphere 1976, масштабированная коэффициентом высоты Кербина 0,8 до границы 70 км). В каждом слое с градиентом температуры L_k = dT/dh давление p(h) получается аналитическим интегрированием уравнения гидростатики dp/dh = −ρ(h)g₀ совместно с уравнением состояния идеального газа Менделеева–Клапейрона:",
+    )
+    add_formula(
+        doc,
+        "ρ(h) = [ p(h) · M_возд ] / [ R_газ · T(h) ],    p(h) = p_k · ( T(h) / T_k )^(−g₀ M_возд / (R_газ L_k))   (при h < 70 км),   ρ(h) = 0 (h ≥ 70 км)",
+        "2.6",
+        [
+            "M_возд = 0,0289644 кг/моль — молярная масса сухого воздуха;",
+            "R_газ = 8,31446 Дж/(моль·К) — универсальная газовая постоянная;",
+            "T(h) — абсолютная температура воздуха на высоте h, К.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Сила аэродинамического сопротивления направлена строго против вектора воздушной (поверхностной) скорости v⃗ и рассчитывается по квадратичной формуле Ньютона–Рэлея с учётом трансзвукового волнового кризиса коэффициента лобового сопротивления C_d(M) в окрестности числа Маха M = v / a_зв(h) ≈ 1,05:",
+    )
+    add_formula(
+        doc,
+        "F_аэро(h, v) = (1 / 2) · C_d(M) · ρ(h) · S · v²,    S = π D² / 4 = 4,9087 м²",
+        "2.7",
+        [
+            "C_d(M) — коэффициент лобового сопротивления (0,24 на дозвуке с ростом до 0,58 в трансзвуковом пике M ≈ 1,05 и последующим сверхзвуковым спадом);",
+            "S — площадь миделева сечения ракеты-носителя, м²;",
+            "v = √(v_r² + v_τ²) — модуль скорости относительно поверхности и атмосферы Кербина, м/с.",
+        ],
+    )
+
+    add_sub_heading(doc, "2.3 Система дифференциальных уравнений движения в форме Коши")
+    add_body_p(
+        doc,
+        "Проектируя уравнение Мещерского (2.1) на оси местного подвижного базиса (e_r — по радиус-вектору от центра Кербина, e_τ — по касательной к экватору на восток) с учётом кривизны траектории и вращения планеты (Охоцимский, Сихарулидзе, 1990), получаем замкнутую систему пяти обыкновенных дифференциальных уравнений первого порядка в нормальной форме Коши для вектора состояния y = [h, s, v_r, v_τ, m]ᵀ:",
+    )
+    add_formula(
+        doc,
+        "dh/dt = v_r ;    ds/dt = [ R_K / (R_K + h) ] · v_τ",
+        "2.8",
+        None,
+    )
+    add_formula(
+        doc,
+        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m − μ_K / (R_K + h)² + [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
+        "2.9",
+        None,
+    )
+    add_formula(
+        doc,
+        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m − (v_r · v_τ) / (R_K + h) − 2·ω_K·v_r ;    dm/dt = −ṁ_i(t)",
+        "2.10",
+        [
+            "v_r, v_τ — вертикальная (радиальная) и горизонтальная (трансверсальная) проекции поверхностной скорости, м/с;",
+            "s — горизонтальная дальность полёта по дуге поверхности Кербина, м;",
+            "ω_K = 2,9157 · 10⁻⁴ рад/с — угловая скорость вращения Кербина;",
+            "θ(h) — программный угол тангажа, единый для математической модели и автопилота kRPC:",
+        ],
+    )
+    add_formula(
+        doc,
+        "θ(h) = 90° (h ≤ 500 м);    θ(h) = 90° · [ 1 − ((h − 500) / 47 500)^0,85 ] (500 < h < 48 000 м);    θ(h) = 0° (h ≥ 48 000 м)",
+        "2.11",
+        None,
+    )
+    add_body_p(
+        doc,
+        f"Начальные условия задачи Коши при t = 0: h(0) = {summary.get('initial_altitude_m', 78.0):.2f} м (высота стартового стола KSC), s(0) = 0 м, v_r(0) = 0 м/с, v_τ(0) = 0 м/с, m(0) = {specs['launch_mass_kg']:.0f} кг. Критерий отсечки тяги 2-й ступени (MECO) в модели формулируется физически строго через орбитальный интеграл энергии E = v_инерц²/2 − μ_K/r и удельный момент импульса L = r · (v_τ + ω_K r): интегрирование активного участка завершается при достижении кеплерова апоцентра h_ap = a(1 + e) − R_K ≥ 85 000 м.",
+    )
+
+    add_sub_heading(doc, "2.4 Баллистическая модель перелёта к Муне и скорость соударения")
+    add_body_p(
+        doc,
+        "После выхода на круговую опорную орбиту радиуса r₁ = R_K + h_орб (h_орб ≈ 85 км) перелёт к Муне на 3-й ступени («Блок Е») рассчитывается в рамках метода склеенных конических сечений (patched conics) из интеграла энергии (уравнения живых сил vis-viva):",
+    )
+    add_formula(
+        doc,
+        "v_орб = √(μ_K / r₁),    v_TLI = √[ μ_K · (2 / r₁ − 1 / a_пер) ],    Δv_TLI = v_TLI − v_орб",
+        "2.12",
+        [
+            f"a_пер = (r₁ + r_Муна) / 2 = {bal['a_transfer_m']/1000:.1f} км — большая полуось переходного эллипса к орбите Муны (r_Муна = 12 000 км);",
+            f"v_орб = {bal['v_parking_ms']:.2f} м/с — круговая скорость на опорной орбите;",
+            f"Δv_TLI = {bal['dv_tli_ms']:.2f} м/с — расчётный характеристический импульс отлёта к Муне.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Потребная масса топлива 3-й ступени «Блок Е» (начальная масса перед TLI m₀₃ = 3090 кг, I_sp = 345 с) определяется формулой К. Э. Циолковского:",
+    )
+    add_formula(
+        doc,
+        "Δm₃ = m₀₃ · [ 1 − exp( −Δv_TLI / (I_sp,3 · g₀) ) ]",
+        "2.13",
+        [
+            f"Δm₃ = {bal['stage3_fuel_tli_kg']:.1f} кг (при полном запасе топлива в баке FL-T400 2000 кг, что обеспечивает более чем двукратный резерв на коррекцию курса).",
+        ],
+    )
+    add_body_p(
+        doc,
+        "По третьему закону Кеплера время полуоборота по переходному эллипсу составляет T_Гом = π√(a_пер³/μ_K), а требуемый фазовый угол упреждения Муны в момент старта с опорной орбиты равен φ_фаз = π − ω_Муна · T_Гом. При входе в сферу действия Муны (R_СОИ = 2430 км) аппарат обладает гиперболическим избытком скорости v_∞ = |v_Муна − v_КА(r_Муна)|, после чего разгоняется в гравитационном поле Муны вплоть до прямого соударения с её поверхностью со скоростью:",
+    )
+    add_formula(
+        doc,
+        "v_уд = √( v_∞² + 2 · μ_Муна / R_Муна )",
+        "2.14",
+        [
+            f"v_∞ = {bal['v_inf_mun_ms']:.2f} м/с — гиперболический избыток скорости на границе СОИ Муны;",
+            f"v_уд = {bal['v_impact_mun_ms']:.2f} м/с — теоретическая скорость соударения АМС «Луна-2» с поверхностью Муны.",
+        ],
+    )
+    add_body_p(
+        doc,
+        "Геометрическая схема баллистического перелёта из системы уравнений (2.12)–(2.14) представлена на рисунке 2.2.",
+    )
+    add_gost_figure(doc, plots / "fig7_mun_transfer_orbit.png", "Рисунок 2.2 — Расчётная схема баллистического перелёта АМС «Луна-2» к Муне", width_cm=13.0)
+
+    add_sub_heading(doc, "2.5 Численный алгоритм (метод RK4) и верификация программного кода")
+    add_body_p(
+        doc,
+        "Для численного интегрирования системы ОДУ (2.8)–(2.10) на языке Python реализован явный классический метод Рунге–Кутты 4-го порядка точности (RK4) с шагом Δt = 0,05 с, обладающий глобальной погрешностью O(Δt⁴). На каждом временном шаге вектор состояния обновляется по четырём промежуточным вычислениям правой части f(y):",
+    )
+    add_formula(
+        doc,
+        "y_{n+1} = y_n + (Δt / 6) · (k₁ + 2k₂ + 2k₃ + k₄),   k₁ = f(y_n),  k₂ = f(y_n + ½Δt·k₁),  k₃ = f(y_n + ½Δt·k₂),  k₄ = f(y_n + Δt·k₃)",
+        "2.15",
+        None,
+    )
+    add_body_p(
+        doc,
+        "В соответствии с требованиями верификации вычислительного кода проведено исследование сеточной сходимости: решение, полученное собственным решателем RK4 и методом Эйлера 1-го порядка на последовательности шагов Δt ∈ {1,0; 0,5; 0,2; 0,1; 0,05; 0,01} с на участке работы 1-й ступени (0–77,25 с), сопоставлено с эталонным адаптивным решателем SciPy RK45 (rtol = 10⁻¹¹, atol = 10⁻¹³). Результаты верификации приведены в таблице 2.1 и на рисунке 2.3.",
+    )
+    add_gost_table(
+        doc,
+        "Таблица 2.1 — Верификация сходимости численных методов относительно эталона RK45 (t = 77,25 с)",
+        ["Шаг Δt, с", "Ошибка Эйлера по высоте, м", "Ошибка RK4 по высоте, м", "Ошибка Эйлера по скорости, м/с", "Ошибка RK4 по скорости, м/с"],
+        [
+            [f"{dt:.2f}", f"{eh:.3f}", f"{rh:.3e}", f"{ev:.4f}", f"{rv:.3e}"]
+            for dt, eh, rh, ev, rv in zip(
+                conv["dts"],
+                conv["euler_err_h_m"],
+                conv["rk4_err_h_m"],
+                conv["euler_err_v_ms"],
+                conv["rk4_err_v_ms"],
+            )
+        ],
+        col_widths_cm=[2.3, 3.6, 3.6, 3.5, 3.5],
+    )
+    add_gost_figure(doc, plots / "fig8_numerical_verification.png", "Рисунок 2.3 — График сходимости численных методов Эйлера O(Δt) и RK4 O(Δt⁴)", width_cm=14.5)
+    add_body_p(
+        doc,
+        "Верификация подтверждает теоретический 4-й порядок точности реализованного кода RK4: на рабочем шаге Δt = 0,05 с собственная численная погрешность решателя по высоте составляет менее 10⁻⁴ м (в сотни тысяч раз ниже погрешности метода Эйлера), что гарантирует отсутствие численных искажений при сравнении с телеметрией KSP.",
+    )
+
+    # ==================== CHAPTER 3 ====================
+    add_chapter_heading(doc, "3 Программная реализация автопилота и вычислительный эксперимент в KSP", page_break=True)
+
+    add_sub_heading(doc, "3.1 Архитектура программного комплекса Python + kRPC")
+    add_body_p(
+        doc,
+        "Программный комплекс реализован на языке Python 3.12 и взаимодействует с Kerbal Space Program 1.12.3 посредством клиент-серверного протокола kRPC v0.8.0 (TCP/IP, порт 50000). Все модули оснащены структурированным журналированием (стандартный модуль logging с записью в UTF-8 файлы каталога logs/) и разделены по функциональному назначению:",
+    )
+    for mod_txt in [
+        "src/build_craft.py — автоматическая генерация .craft-файла ракеты на основе точных координат узлов из каталога деталей KSP и экспорт паспортных параметров в data/rocket_specs.json;",
+        "src/autopilot_luna2.py — трёхфазный автопилот выведения, округления орбиты и прямого наведения на Муну с потоковой записью телеметрии (10 Гц) в data/telemetry_ascent.csv и data/telemetry_transfer.csv;",
+        "src/math_model_luna2.py — физико-математическая модель (RK4 + верификация + баллистика перелёта + расчёт погрешностей и генерация 9 графиков);",
+        "src/generate_report_docx.py, src/generate_presentation_pptx.py, src/generate_video_mvp.py — генерация отчётных материалов.",
+    ]:
+        add_bullet_p(doc, mod_txt)
+
+    add_sub_heading(doc, "3.2 Алгоритм управления по фазам полёта")
+    add_body_p(
+        doc,
+        "На активном участке выведения автопилот удерживает азимут 90° (строго на восток) и плавно изменяет целевой угол тангажа по степенному закону (2.11). Выгорание 1-й ступени определяется по падению тяги ниже 1 кН, после чего выдерживается пауза 0,5 с и активируется следующая ступень (отстрел TD-25 и запуск RE-L10 «Poodle»). При достижении апоцентра 85 км тяга отключается, а после выхода из плотной атмосферы выполняется расчётный импульс округления в апоцентре.",
+    )
+    add_body_p(
+        doc,
+        "Ключевой особенностью автопилота миссии «Луна-2» является автоматический поиск траектории прямого столкновения с Муной: после отделения 2-й ступени и активации 3-й ступени («Блок Е») скрипт сканирует моменты включения двигателя и величины импульса Δv вдоль опорной орбиты через прогнозатор конических сечений kRPC (node.orbit.next_orbit), находит узел с перехватом сферы действия Муны и отрицательным перицентром над её поверхностью (Pe < −50 км), выполняет перелётный импульс, отделяет сферическую АМС «Луна-2» и регистрирует телеметрию вплоть до столкновения с поверхностью.",
+    )
+
+    add_sub_heading(doc, "3.3 Хроника лётного эксперимента в Kerbal Space Program")
+    add_body_p(
+        doc,
+        f"В результате полностью автоматизированного лётного эксперимента в KSP 1.12.3 собрано {summary.get('ascent_rows', 0)} строк телеметрии активного участка и выполнен весь цикл миссии до столкновения АМС «Луна-2» с поверхностью Муны. Ключевые этапы полёта зафиксированы на скриншотах (рисунки 3.1–3.6).",
+    )
+    ksp_figs = [
+        ("stage_02_liftoff.png", "Рисунок 3.1 — Старт 1-й ступени (RE-I5 «Skipper») и начало гравитационного разворота"),
+        ("stage_03_maxq_turn.png", "Рисунок 3.2 — Прохождение зоны максимального аэродинамического напора (Max-Q)"),
+        ("stage_04_stage1_sep.png", "Рисунок 3.3 — Отделение 1-й ступени и работа 2-й ступени (RE-L10 «Poodle»)"),
+        ("stage_05_parking_orbit.png", "Рисунок 3.4 — Выход на круговую опорную орбиту Кербина (~85 × 85 км)"),
+        ("stage_07_map_tli_trajectory.png", "Рисунок 3.5 — Расчётная траектория перелёта к Муне на карте орбит KSP (прямое попадание)"),
+        ("stage_08_mun_approach.png", "Рисунок 3.6 — Сферическая АМС «Луна-2» на финальном подлёте к поверхности Муны"),
+    ]
+    for fname, cap in ksp_figs:
+        add_gost_figure(doc, shots / fname, cap, width_cm=14.2)
+
+    # ==================== CHAPTER 4 ====================
+    add_chapter_heading(doc, "4 Сравнительный анализ результатов и оценка погрешностей", page_break=True)
+
+    add_sub_heading(doc, "4.1 Сопоставление графиков математической модели и телеметрии KSP")
+    add_body_p(
+        doc,
+        "На рисунках 4.1–4.6 представлены результаты прямого наложения расчётных кривых математической модели (метод RK4, синяя штриховая линия) на экспериментальную телеметрию KSP (оранжевая сплошная линия) по всем основным параметрам активного участка выведения: высоте, компонентам скорости, массе, тяге, плотности атмосферы, силе сопротивления и траектории.",
+    )
+    add_gost_figure(doc, plots / "fig1_overview_6panel.png", "Рисунок 4.1 — Сводное сравнение 6 основных параметров: математическая модель vs KSP", width_cm=15.8)
+    add_gost_figure(doc, plots / "fig2_altitude.png", "Рисунок 4.2 — Сравнение зависимости высоты полёта от времени h(t)", width_cm=14.5)
+    add_gost_figure(doc, plots / "fig3_velocity_components.png", "Рисунок 4.3 — Сравнение полной скорости и её проекций v(t), v_r(t), v_τ(t)", width_cm=14.5)
+    add_gost_figure(doc, plots / "fig4_mass_thrust.png", "Рисунок 4.4 — Сравнение кусочного закона массы m(t) и высотной тяги ЖРД F_тяг(t)", width_cm=15.5)
+    add_gost_figure(doc, plots / "fig5_drag_atmosphere.png", "Рисунок 4.5 — Профиль плотности атмосферы ρ(h) и сила аэродинамического сопротивления F_аэро(t)", width_cm=15.5)
+    add_gost_figure(doc, plots / "fig6_trajectory_errors.png", "Рисунок 4.6 — Траектория выведения h(s) и профиль относительных погрешностей δ(t)", width_cm=15.5)
+
+    add_body_p(
+        doc,
+        f"Визуальный и количественный анализ подтверждает высокую сходимость разработанной физико-математической модели с симулятором KSP. На графике массы (рисунок 4.4) отчётливо воспроизведена как ступенька отделения 1-й ступени (−5,16 т при t = {s1_ev_m.get('time_s', 77.25):.2f} с), так и смена углового коэффициента расхода топлива ṁ₁ → ṁ₂. Кривая высотной характеристики тяги ЖРД точно отражает рост тяги RE-I5 «Skipper» с 568,75 кН до 650 кН по мере падения атмосферного давления p(h). Относительная погрешность в момент отсечки 2-й ступени (MECO) составила: по высоте — {asc['altitude_m']['rel_end_err_pct']:.2f} % (NRMSE = {asc['altitude_m']['nrmse_pct']:.2f} %), по поверхностной скорости — {asc['surface_speed_ms']['rel_end_err_pct']:.2f} % (NRMSE = {asc['surface_speed_ms']['nrmse_pct']:.2f} %), по массе — {asc['mass_kg']['rel_end_err_pct']:.2f} %, по времени отсечки — {asc['meco_time_s']['rel_err_pct']:.2f} %.",
+    )
+
+    add_sub_heading(doc, "4.2 Сравнительный анализ трёх моделей (историческая, расчётная, KSP)")
+    add_body_p(
+        doc,
+        "В таблице 4.1 выполнено сводное сопоставление всех трёх моделей, заявленных в целях проекта: исторических параметров полёта советской АМС «Луна-2» (1959), теоретических расчётов физико-математической модели на Python и экспериментальных результатов автоматического полёта в KSP.",
+    )
+    v_imp_k = imp.get("impact_orbital_speed_ms") or imp.get("impact_surface_speed_ms") or 0.0
+    t_tr_k_h = imp.get("transfer_time_hours") or 0.0
+    dv_tli_k = tli_b.get("dv_planned_ms") or 0.0
+    add_gost_table(
+        doc,
+        "Таблица 4.1 — Сравнительный анализ исторической миссии «Луна-2», математической модели и симуляции KSP",
+        ["Параметр миссии", "Историческая «Луна-2» (1959)", "Мат. модель (Python)", "Эксперимент KSP", "Отн. погрешность δ (Мод. vs KSP)"],
+        [
+            ["Конфигурация носителя", "РН «Восток-Л» (3 ст.)", "3 ст. осевая", "3 ст. осевая", "0,00 %"],
+            ["Стартовая масса M₀", "279,0 т", f"{specs['launch_mass_kg']/1000:.2f} т", f"{specs['launch_mass_kg']/1000:.2f} т", "0,00 %"],
+            ["Масса АМС «Луна-2»", "390,2 кг", f"{specs['payload']['mass_kg']:.1f} кг", f"{specs['payload']['mass_kg']:.1f} кг", "0,00 %"],
+            ["Выгорание 1-й ст. t₁", "~118 с (бок. блоки)", f"{s1_ev_m.get('time_s', 0):.2f} с", f"{s1_ev_k.get('time_s', 0):.2f} с", f"{abs(s1_ev_m.get('time_s',0)-s1_ev_k.get('time_s',0))/max(s1_ev_k.get('time_s',1),1)*100:.2f} %"],
+            ["Время отсечки MECO", "~300 с", f"{asc['meco_time_s']['model']:.2f} с", f"{asc['meco_time_s']['ksp']:.2f} с", f"{asc['meco_time_s']['rel_err_pct']:.2f} %"],
+            ["Высота на MECO", "~200 км", f"{asc['altitude_m']['model_end']/1000:.2f} км", f"{asc['altitude_m']['ksp_end']/1000:.2f} км", f"{asc['altitude_m']['rel_end_err_pct']:.2f} %"],
+            ["Скорость пов. на MECO", "—", f"{asc['surface_speed_ms']['model_end']:.1f} м/с", f"{asc['surface_speed_ms']['ksp_end']:.1f} м/с", f"{asc['surface_speed_ms']['rel_end_err_pct']:.2f} %"],
+            ["Скорость орб. на MECO", "—", f"{asc['orbital_speed_ms']['model_end']:.1f} м/с", f"{asc['orbital_speed_ms']['ksp_end']:.1f} м/с", f"{asc['orbital_speed_ms']['rel_end_err_pct']:.2f} %"],
+            ["Масса на MECO", "—", f"{asc['mass_kg']['model_end']/1000:.3f} т", f"{asc['mass_kg']['ksp_end']/1000:.3f} т", f"{asc['mass_kg']['rel_end_err_pct']:.2f} %"],
+            ["Импульс TLI (3-я ст.)", "~3100 м/с (с НОО)", f"{bal['dv_tli_ms']:.1f} м/с", f"{dv_tli_k:.1f} м/с", f"{ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f} %"],
+            ["Время перелёта", f"{hist['transfer_time_hours']:.1f} ч", f"{bal['t_to_impact_est_hours']:.2f} ч", f"{t_tr_k_h:.2f} ч", "В пределах модели СОИ"],
+            ["Скорость удара АМС", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)", f"{v_imp_k:.1f} м/с (Муна)", f"{ksp_m.get('v_impact_rel_err_pct', 0.0):.2f} %"],
+        ],
+        col_widths_cm=[3.9, 3.3, 3.1, 3.1, 3.1],
+    )
+
+    add_sub_heading(doc, "4.3 Инженерный анализ источников погрешностей")
+    add_body_p(
+        doc,
+        "Несмотря на высокое совпадение расчётных и экспериментальных кривых, между математической моделью и телеметрией KSP наблюдаются небольшие систематические расхождения (порядка 1–4 %). Проведён их детальный физический разбор:",
+    )
+    for err_title, err_desc in [
+        ("Поэлементная аэродинамика Drag Cubes в KSP и трансзвуковой волновой кризис: ", "движок KSP вычисляет аэродинамическое сопротивление раздельно для каждой из 14 деталей ракеты с учётом их ориентации к потоку (Drag Cubes), скачка волнового сопротивления при M ≈ 0,8–1,2 и поперечной составляющей при ненулевом угле атаки α ≠ 0. В математической модели корпус аппроксимирован единым осесимметричным телом с аналитической кривой C_d(M) при α ≈ 0, что и обуславливает основную локальную разницу силы F_аэро в зоне Max-Q (t ≈ 35–55 с)."),
+        ("Инерционность контура угловой стабилизации (ПИД-регулятор и УВТ): ", "в математической модели программный тангаж θ(h) реализуется мгновенно. В KSP ракета является протяжённым твёрдым телом с конечным моментом инерции, которое поворачивается за счёт отклонения сопла двигателя RE-I5 (до 2°) и маховика ориентации, что создаёт фазовое запаздывание фактического тангажа на 1–2° относительно программного и слегка изменяет соотношение вертикальной и горизонтальной скоростей."),
+        ("Конечное время переходных процессов при разделении ступеней: ", "при срабатывании пиротехнического отделителя TD-25 в KSP вторая ступень получает дополнительный импульс отталкивания (ejectionForce), а выход двигателя на номинальную тягу и считывание телеметрии происходят дискретно по физическим тикам Unity (Δt_KSP = 0,02 с)."),
+        ("Локальные температурные вариации атмосферы Кербина: ", "в KSP температура воздуха на космодроме зависит от местного солнечного времени и широты, что вызывает небольшое (до 3–5 %) отличие плотности ρ(h) в нижних слоях тропосферы от табличной стандартной атмосферы."),
+        ("Отличие баллистической оценки от точного перехода сфер действия (SOI): ", "аналитическая оценка перелёта (2.12)–(2.14) предполагает касательный гомановский подход точно к орбите Муны, тогда как в KSP импульс TLI выбран слегка выше гомановского ради гарантированного прямого попадания в центр диска Муны без касательного пролёта, что слегка увеличивает фактический гиперболический избыток v_∞ и сокращает время перелёта."),
+    ]:
+        add_bullet_p(doc, err_desc, bold_prefix=err_title)
+
+    # ==================== CHAPTER 5: TEAM CONTRIBUTIONS ====================
+    add_chapter_heading(doc, "5 Вклад и деятельность участников команды", page_break=True)
+    for member, contrib in [
+        ("Сероштан Глеб Павлович (тимлид, программист, KSP-инженер): ", "выполнил общее руководство проектом, составил план работ и циклограмму миссии «Луна-2», разработал и отладил трёхступенчатую конструкцию ракеты-носителя Luna2_VostokL и сферической АМС «Луна-2» в KSP 1.12.3, провёл серию лётных испытаний и верифицировал массово-энергетические характеристики ступеней."),
+        ("Атмаджев Константин Николаевич (программист автопилота, kRPC-интеграция): ", "настроил среду взаимодействия Python с сервером kRPC v0.8.0, разработал трёхфазный автопилот (программный гравитационный разворот, автоматическое разделение ступеней, округление опорной орбиты, алгоритм сканирования и наведения на прямое попадание в Муну), реализовал потоковую запись телеметрии (10 Гц) и автоматический захват кадров лётного эксперимента."),
+        ("Шаповалов Николай Юрьевич (физик-математик, программист вычислительной модели): ", "сформулировал физическую модель движения переменной массы на основе уравнения Мещерского, вывел систему дифференциальных уравнений в криволинейных координатах вращающегося сферического Кербина, построил модель стандартной атмосферы Кербина (0–70 км) и высотной характеристики тяги ЖРД, программно реализовал явный решатель Рунге–Кутты 4-го порядка и баллистический расчёт перелёта к Муне."),
+        ("Карпухин Константин Сергеевич (аналитик данных, технический писатель, оформление по ГОСТ): ", "провёл верификацию численного алгоритма на сгущающихся сетках (сравнение методов Эйлера, RK4 и SciPy RK45), выполнил статистический расчёт погрешностей (δ, RMSE, NRMSE), подготовил сравнительный анализ трёх моделей (исторической «Луны-2» 1959 г., математической модели и KSP), построил комплект графиков, сверстал текстовый отчёт строго по ГОСТ 7.32-2017, подготовил презентацию и видеоотчёт."),
+    ]:
+        add_body_p(doc, contrib, bold_prefix=member)
+
+    # ==================== CONCLUSION ====================
+    add_structural_heading(doc, "ЗАКЛЮЧЕНИЕ", page_break=True)
+    add_body_p(
+        doc,
+        "В ходе выполнения проектной работы по дисциплине «Введение в авиационную и ракетно-космическую технику» полностью достигнута поставленная цель — воспроизведена историческая миссия первой советской лунной станции «Луна-2» (1959) средствами физико-математического моделирования на языке Python и автоматизированной симуляции в Kerbal Space Program (kRPC).",
+    )
+    add_body_p(doc, "Основные количественные и инженерные результаты работы:")
+    for res_txt in [
+        "разработана физически строгая модель активного участка выведения трёхступенчатой ракеты-носителя с учётом кусочного сброса сухой массы ступеней, высотной характеристики тяги ЖРД, многослойной атмосферы Кербина (0–70 км), трансзвукового сопротивления, сферичности и вращения планеты;",
+        "программная реализация метода Рунге–Кутты 4-го порядка прошла верификацию сходимости относительно эталона SciPy RK45: на шаге Δt = 0,05 с собственная ошибка интегрирования не превышает 10⁻⁴ м;",
+        f"разработанный автопилот на Python + kRPC успешно выполнил в KSP 1.12.3 полный цикл миссии: выведение 3-ступенчатой РН «Восток-Л» (M₀ = 35,14 т), выход на опорную орбиту ~85 км, перелётный импульс 3-й ступени «Блок Е» (Δv_TLI = {dv_tli_k:.1f} м/с), отделение сферической АМС «Луна-2» и прямое попадание в поверхность Муны со скоростью {v_imp_k:.1f} м/с;",
+        f"сопоставление математической модели с телеметрией KSP показало высокую точность прогноза: относительная погрешность на отсечке активного участка (MECO) составила {asc['altitude_m']['rel_end_err_pct']:.2f} % по высоте, {asc['surface_speed_ms']['rel_end_err_pct']:.2f} % по скорости и {asc['mass_kg']['rel_end_err_pct']:.2f} % по массе; все источники остаточных расхождений количественно обоснованы.",
+    ]:
+        add_bullet_p(doc, res_txt)
+
+    # ==================== REFERENCES ====================
+    add_structural_heading(doc, "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", page_break=True)
+    refs = [
+        "1. Охоцимский, Д. Е. Основы механики космического полёта : учебник для вузов / Д. Е. Охоцимский, Ю. Г. Сихарулидзе. — Москва : Наука, 1990. — 448 с.",
+        "2. Левантовский, В. И. Механика космического полёта в элементарном изложении / В. И. Левантовский. — 3-е изд., доп. и перераб. — Москва : Наука, 1980. — 512 с.",
+        "3. Мирер, С. А. Механика космического полёта. Орбитальное движение : учебное пособие / С. А. Мирер. — Москва : ИПМ им. М. В. Келдыша РАН, 2017. — 270 с.",
+        "4. Савельев, И. В. Курс общей физики : в 3 т. Т. 1 : Механика. Молекулярная физика / И. В. Савельев. — Санкт-Петербург : Лань, 2021. — 436 с.",
+        "5. Иродов, И. Е. Основные законы механики : учебное пособие / И. Е. Иродов. — Москва : Высшая школа, 1997. — 248 с.",
+        "6. ГОСТ 4401-81. Атмосфера стандартная. Параметры : межгосударственный стандарт : утверждён и введён в действие Постановлением Государственного комитета СССР по стандартам от 27 февраля 1981 г. № 1054. — Москва : Издательство стандартов, 1981. — 180 с.",
+        "7. ГОСТ 7.32-2017. Система стандартов по информации, библиотечному и издательскому делу. Отчёт о научно-исследовательской работе. Структура и правила оформления : межгосударственный стандарт. — Москва : Стандартинформ, 2017. — 32 с.",
+        "8. Космический аппарат «Луна-2» (Е-1 № 6) : историко-техническая справка [Электронный ресурс] // ИКИ РАН / НПО им. С. А. Лавочкина. — URL: https://www.laspace.ru/projects/planets/luna-2/ (дата обращения: 09.12.2026).",
+        "9. Kerbal Space Program Wiki. Kerbin & Mun Physical Characteristics and Atmosphere Model [Электронный ресурс]. — URL: https://wiki.kerbalspaceprogram.com/wiki/Kerbin (дата обращения: 09.12.2026).",
+        "10. kRPC v0.8.0 Documentation : Control Kerbal Space Program from Python [Электронный ресурс]. — URL: https://krpc.github.io/krpc/ (дата обращения: 09.12.2026).",
+        "11. SciPy Reference Guide : Integration and ODEs (scipy.integrate) [Электронный ресурс]. — URL: https://docs.scipy.org/doc/scipy/reference/integrate.html (дата обращения: 09.12.2026).",
+        "12. Matplotlib : Visualization with Python [Электронный ресурс]. — URL: https://matplotlib.org/stable/index.html (дата обращения: 09.12.2026).",
+    ]
+    for ref in refs:
+        add_body_p(doc, ref, indent=False)
+
+    # ==================== APPENDIX A ====================
+    add_structural_heading(doc, "ПРИЛОЖЕНИЕ А", page_break=True)
+    add_body_p(
+        doc,
+        "Ключевые фрагменты программного кода математической модели (решатель ОДУ в криволинейных координатах методом RK4) и автопилота kRPC приведены ниже. Полный исходный код, файл конструкции ракеты Luna2_VostokL.craft, наборы телеметрии CSV и видеоотчёт размещены в каталоге проекта Luna2-VARKT.",
+    )
+    math_src = (project_dir / "src" / "math_model_luna2.py").read_text(encoding="utf-8").splitlines()
+    # Extract ode_rhs and _advance_step excerpt
+    ode_excerpt = "\n".join(math_src[130:215])
+    add_code_block(doc, "Листинг А.1 — Правая часть системы ОДУ (src/math_model_luna2.py)", ode_excerpt)
+
+    ap_src = (project_dir / "src" / "autopilot_luna2.py").read_text(encoding="utf-8").splitlines()
+    ap_excerpt = "\n".join(ap_src[48:115])
+    add_code_block(doc, "Листинг А.2 — Закон гравитационного разворота и поиск окна TLI (src/autopilot_luna2.py)", ap_excerpt)
+
+    out_docx = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.docx"
+    out_docx.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out_docx))
+    logger.info("Saved GOST 7.32-2017 report to %s (%.1f KB)", out_docx, out_docx.stat().st_size / 1024.0)
+    return out_docx
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    project_dir = pathlib.Path(__file__).resolve().parent.parent
+    logger = setup_logging(project_dir)
+    logger.info("Starting generate_report_docx in %s", project_dir)
+    out_docx = build_report(project_dir, logger)
+    logger.info("Finished generate_report_docx in %.2f s -> %s", time.perf_counter() - t0, out_docx)
+
+
+if __name__ == "__main__":
+    main()

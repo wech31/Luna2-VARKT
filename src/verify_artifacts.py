@@ -1,0 +1,158 @@
+"""Automated end-to-end validator for all Luna-2 VARKT project deliverables."""
+
+import datetime
+import json
+import logging
+import pathlib
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+import imageio.v2 as imageio
+import pandas as pd
+from pptx import Presentation
+
+
+LOGGER_NAME = "verify_artifacts"
+KSP_DIR = pathlib.Path(r"C:\Games\Kerbal Space Program")
+
+
+def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
+    logs_dir = project_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    log_path = logs_dir / f"{LOGGER_NAME}_{today_str}.log"
+
+    logger = logging.getLogger(LOGGER_NAME)
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
+    )
+    fh = logging.FileHandler(log_path, encoding="utf-8")
+    fh.setFormatter(formatter)
+    logger.addHandler(fh)
+
+    sh = logging.StreamHandler()
+    sh.setFormatter(formatter)
+    logger.addHandler(sh)
+    return logger
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    project_dir = pathlib.Path(__file__).resolve().parent.parent
+    logger = setup_logging(project_dir)
+    logger.info("Starting artifact verification in %s", project_dir)
+
+    failures: list[str] = []
+
+    # 1. Verify KSP & kRPC installation cleanliness
+    ksp_checks = {
+        "KSP_x64.exe": (KSP_DIR / "KSP_x64.exe").exists(),
+        "KRPC.dll": (KSP_DIR / "GameData" / "kRPC" / "KRPC.dll").exists(),
+        "Luna2_VostokL.craft in VAB": (KSP_DIR / "Ships" / "VAB" / "Luna2_VostokL.craft").exists(),
+        "TestingTools.dll removed": not (KSP_DIR / "GameData" / "kRPC" / "TestingTools.dll").exists(),
+    }
+    for k, ok in ksp_checks.items():
+        logger.info("KSP check [%s]: %s", k, ok)
+        if not ok:
+            failures.append(f"KSP check failed: {k}")
+
+    # 2. Verify telemetry & convergence metrics
+    ascent_csv = project_dir / "data" / "telemetry_ascent.csv"
+    if not ascent_csv.exists():
+        failures.append("Missing data/telemetry_ascent.csv")
+    else:
+        df = pd.read_csv(ascent_csv)
+        logger.info("Telemetry ascent rows: %d (t_end=%.2f s)", len(df), float(df["time_s"].iloc[-1]))
+        if len(df) < 1000:
+            failures.append(f"Expected > 1000 ascent telemetry rows, got {len(df)}")
+
+    metrics_path = project_dir / "data" / "comparison_metrics.json"
+    if not metrics_path.exists():
+        failures.append("Missing data/comparison_metrics.json")
+    else:
+        metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        asc = metrics["ascent_comparison"]
+        for key in ("altitude_m", "surface_speed_ms", "mass_kg"):
+            err = asc[key]["rel_end_err_pct"]
+            logger.info("Ascent metric [%s]: end_err=%.2f%%, NRMSE=%.2f%%", key, err, asc[key]["nrmse_pct"])
+            if err > 5.0:
+                failures.append(f"Ascent end error for {key} exceeded 5%: {err:.2f}%")
+
+    # 3. Verify GOST .docx report
+    docx_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.docx"
+    if not docx_path.exists():
+        failures.append("Missing docs/Отчет_Луна2_ВАРКТ.docx")
+    else:
+        with zipfile.ZipFile(docx_path, "r") as zf:
+            media = [n for n in zf.namelist() if n.startswith("word/media/")]
+            root = ET.fromstring(zf.read("word/document.xml"))
+            w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            pg_mar = root.find(f".//{w}pgMar")
+            margins = dict(pg_mar.attrib) if pg_mar is not None else {}
+            tbl_count = len(list(root.iter(f"{w}tbl")))
+            para_count = len(list(root.iter(f"{w}p")))
+            logger.info(
+                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, embedded_images=%d, margins=%s",
+                docx_path.stat().st_size / 1024.0,
+                para_count,
+                tbl_count,
+                len(media),
+                margins,
+            )
+            if len(media) < 12:
+                failures.append(f"Expected >= 12 embedded images in DOCX, got {len(media)}")
+
+    # 4. Verify 14-slide .pptx presentation
+    pptx_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"
+    if not pptx_path.exists():
+        failures.append("Missing docs/Презентация_Луна2_ВАРКТ.pptx")
+    else:
+        prs = Presentation(str(pptx_path))
+        logger.info("PPTX presentation check: slides=%d, size=%.1f KB", len(prs.slides), pptx_path.stat().st_size / 1024.0)
+        if len(prs.slides) != 14:
+            failures.append(f"Expected 14 slides in PPTX, got {len(prs.slides)}")
+
+    # 5. Verify MP4 video MVP
+    mp4_path = project_dir / "video" / "Luna2_Video_Report_MVP.mp4"
+    if not mp4_path.exists():
+        failures.append("Missing video/Luna2_Video_Report_MVP.mp4")
+    else:
+        reader = imageio.get_reader(str(mp4_path))
+        meta = reader.get_meta_data()
+        first_frame = reader.get_data(0)
+        reader.close()
+        logger.info(
+            "MP4 video check: size=%.2f MB, duration=%.1f s, fps=%s, shape=%s",
+            mp4_path.stat().st_size / (1024 * 1024),
+            float(meta.get("duration", 0.0)),
+            meta.get("fps"),
+            first_frame.shape,
+        )
+        if mp4_path.stat().st_size < 100_000:
+            failures.append("MP4 video file unexpectedly small")
+
+    # 6. Verify defense cheat-sheet markdown
+    guide_path = project_dir / "docs" / "Шпаргалка_Защита_и_Видео_Луна2.md"
+    logger.info("Defense guide exists: %s", guide_path.exists())
+    if not guide_path.exists():
+        failures.append("Missing docs/Шпаргалка_Защита_и_Видео_Луна2.md")
+
+    # 7. Check logs exist
+    log_files = list((project_dir / "logs").glob("*.log"))
+    logger.info("Log files present in logs/: %d", len(log_files))
+
+    elapsed = time.perf_counter() - t0
+    if failures:
+        for fmsg in failures:
+            logger.error("VERIFICATION FAILURE: %s", fmsg)
+        logger.error("Verification finished with %d failure(s) in %.2f s", len(failures), elapsed)
+        raise SystemExit(1)
+    logger.info("ALL VERIFICATION CHECKS PASSED in %.2f s!", elapsed)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,77 @@
+{
+  "vessel_name": "Luna2_VostokL",
+  "launch_ut": 38.82000000000047,
+  "initial_mass_kg": 35140.0,
+  "initial_altitude_m": 78.49983930564485,
+  "initial_thrust_n": 569827.6875,
+  "events": {
+    "stage1_burnout": {
+      "time_s": 77.26,
+      "altitude_m": 26290.4,
+      "surface_speed_ms": 967.14,
+      "mass_before_sep_kg": 19140.0,
+      "pitch_deg": 36.95
+    },
+    "stage2_ignition": {
+      "time_s": 78.56,
+      "altitude_m": 27264.83,
+      "mass_after_sep_kg": 13926.1,
+      "thrust_n": 248788.4
+    },
+    "meco": {
+      "time_s": 98.62,
+      "altitude_m": 42239.57,
+      "vertical_speed_ms": 729.9,
+      "horizontal_speed_ms": 940.52,
+      "surface_speed_ms": 1190.51,
+      "orbital_speed_ms": 1343.37,
+      "downrange_m": 25811.48,
+      "mass_kg": 12464.99,
+      "apoapsis_m": 85004.99,
+      "periapsis_m": -516692.52
+    },
+    "parking_orbit": {
+      "apoapsis_m": 86317.18,
+      "periapsis_m": 82240.36,
+      "eccentricity": 0.00298,
+      "orbital_speed_ms": 2271.3,
+      "period_s": 1892.61,
+      "dv_circ_ms": 1212.82,
+      "burn": {
+        "dv_planned_ms": 1212.818359375,
+        "dv_remaining_ms": 0.3755614018773974,
+        "burn_start_ut": 230.9939993286479,
+        "burn_end_ut": 285.9339993286335,
+        "duration_s": 54.93999999998559,
+        "mass_before_kg": 12463.5361328125,
+        "mass_after_kg": 8750.84765625,
+        "fuel_used_kg": 3712.6884765625
+      }
+    },
+    "tli_burn": {
+      "stage3_mass_start_kg": 3090.0,
+      "predicted_mun_pe_m": -166503.3,
+      "burn": {
+        "dv_planned_ms": 854.0,
+        "dv_remaining_ms": 0.36457128852748494,
+        "burn_start_ut": 818.5678085327048,
+        "burn_end_ut": 862.0078085326653,
+        "duration_s": 43.43999999996049,
+        "mass_before_kg": 3090.0,
+        "mass_after_kg": 2400.5322265625,
+        "fuel_used_kg": 689.4677734375
+      }
+    },
+    "mun_impact": {
+      "confirmed": true,
+      "v_inf_measured_ms": 276.35,
+      "v_impact_theoretical_from_soi_ms": 853.08,
+      "final_surface_alt_m": -6.2,
+      "impact_surface_speed_ms": 850.66,
+      "impact_orbital_speed_ms": 846.78,
+      "transfer_time_s": 85623.9,
+      "transfer_time_hours": 23.784
+    }
+  },
+  "ascent_rows": 1271
+}
