@@ -91,7 +91,9 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
     return logger
 
 
-def add_header_footer(slide, title: str, slide_num: int, total: int = 14) -> None:
+def add_header_footer(
+    slide, title: str, slide_num: int, total: int = 14, footer_label: str | None = None
+) -> None:
     # Subtle light background
     bg = slide.background
     fill = bg.fill
@@ -127,10 +129,10 @@ def add_header_footer(slide, title: str, slide_num: int, total: int = 14) -> Non
     fp.font.size = Pt(10.5)
     fp.font.color.rgb = TEXT_MUTED
 
-    pn = slide.shapes.add_textbox(Inches(11.6), Inches(7.05), Inches(1.2), Inches(0.32))
+    pn = slide.shapes.add_textbox(Inches(11.3), Inches(7.05), Inches(1.5), Inches(0.32))
     pp = pn.text_frame.paragraphs[0]
     pp.alignment = PP_ALIGN.RIGHT
-    pp.text = f"{slide_num} / {total}"
+    pp.text = footer_label if footer_label is not None else f"{slide_num} / {total}"
     pp.font.name = "Arial"
     pp.font.size = Pt(11)
     pp.font.bold = True
@@ -634,9 +636,66 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     tp.font.bold = True
     tp.font.color.rgb = WHITE
 
+    # ---------- SLIDE 15 (BACKUP): AI USAGE & ENGINEERING VERIFICATION ----------
+    s15 = prs.slides.add_slide(blank)
+    add_header_footer(
+        s15,
+        "Протокол использования ИИ и верификация результатов",
+        15,
+        footer_label="Резерв (15)",
+    )
+    add_bullets(
+        s15,
+        0.55,
+        1.14,
+        12.2,
+        0.92,
+        [
+            ("Разделение ролей: ", "ИИ ускорял рутинную кодогенерацию (kRPC, matplotlib, python-docx/pptx, видеомонтаж); команда ставила физмодель, ОДУ, вела испытания в KSP и проверяла каждую цифру (полный лог — Приложение Б и docs/AI_Usage_Log.md)."),
+        ],
+        font_size=12.4,
+    )
+    add_styled_table(
+        s15,
+        0.55,
+        2.08,
+        12.2,
+        4.75,
+        headers=["Этап", "Выявленная ошибка автогенерации", "Проверка и исправление команды (Git)"],
+        rows=[
+            [
+                "Верификация RK4",
+                "В тексте отчёта и слайде 8 стояло «< 10⁻⁴ м, точнее в 10⁵ раз», хотя таблица 2,1 дала 3,037·10⁻³ м на Δt = 0,05 с.",
+                "Уточнили до ~3,04 мм (в ≈8,6·10³ раз точнее Эйлера); полку на 0,01 с объяснили изломами C_d(M) и атмосферы (adc6684).",
+            ],
+            [
+                "Перелёт к Муне",
+                "Противоречивая заглушка «в пределах СОИ» и «сокращает время перелёта» при фактических 23,78 ч vs 6,45 ч.",
+                "По telemetry_transfer.csv выявлен перехват СОИ на 1,5 витке (22,38 + 1,40 ч) и сходимость < 0,7 % при v_∞ = 276,4 м/с (adc6684).",
+            ],
+            [
+                "Атмосфера и лог",
+                "Слайд 11 утверждал совпадение ρ(h) на 0–70 км; в отчёте оставалась устаревшая частота записи 10 Гц.",
+                "Ограничили вывод участком 0–42 км с T₀ = 312,9 К; по 1271 строке за 98,58 с зафиксировали реальные ~13 Гц (adc6684).",
+            ],
+            [
+                "KSP и видеомонтаж",
+                "Окно KSP 1.12 на скринах; откаты времени и 2-с стоп-кадр «Ускорение: 1x» на 0:55 в первом ролике.",
+                "Аддон SuppressWhatsNew.cs; вырезали дубли, вставили 2-с перебивку перелёта + скрипт под OBS 30–60 fps (adc6684, b3f5d3d).",
+            ],
+            [
+                "ГОСТ и слайд 6",
+                "ОДУ моноширинным текстом Consolas с разрывами, наезды подписей fig0/fig7, точки в числах, запятая на слайде 11.",
+                "ОДУ в mathtext 300 DPI + реальные индексы PPTX; развели подписи, внедрили fmt_ru и построчный код Приложения А (3c8883d).",
+            ],
+        ],
+        col_widths=[2.2, 4.6, 5.4],
+        font_size=11.0,
+    )
+
     out_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"
     prs.save(str(out_path))
-    logger.info("Saved 14-slide presentation to %s", out_path)
+    logger.info("Saved 15-slide presentation (14 main + 1 backup) to %s", out_path)
     return out_path
 
 

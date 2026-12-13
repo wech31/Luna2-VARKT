@@ -106,15 +106,15 @@ def main() -> None:
             if len(media) < 12:
                 failures.append(f"Expected >= 12 embedded images in DOCX, got {len(media)}")
 
-    # 4. Verify 14-slide .pptx presentation
+    # 4. Verify 15-slide .pptx presentation (14 main + 1 backup)
     pptx_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"
     if not pptx_path.exists():
         failures.append("Missing docs/Презентация_Луна2_ВАРКТ.pptx")
     else:
         prs = Presentation(str(pptx_path))
         logger.info("PPTX presentation check: slides=%d, size=%.1f KB", len(prs.slides), pptx_path.stat().st_size / 1024.0)
-        if len(prs.slides) != 14:
-            failures.append(f"Expected 14 slides in PPTX, got {len(prs.slides)}")
+        if len(prs.slides) != 15:
+            failures.append(f"Expected 15 slides in PPTX, got {len(prs.slides)}")
 
     # 5. Verify MP4 video MVP
     mp4_path = project_dir / "video" / "Luna2_Video_Report_MVP.mp4"
@@ -135,11 +135,15 @@ def main() -> None:
         if mp4_path.stat().st_size < 100_000:
             failures.append("MP4 video file unexpectedly small")
 
-    # 6. Verify defense cheat-sheet markdown
+    # 6. Verify defense cheat-sheet markdown and AI usage log
     guide_path = project_dir / "docs" / "Шпаргалка_Защита_и_Видео_Луна2.md"
     logger.info("Defense guide exists: %s", guide_path.exists())
     if not guide_path.exists():
         failures.append("Missing docs/Шпаргалка_Защита_и_Видео_Луна2.md")
+    ai_log_path = project_dir / "docs" / "AI_Usage_Log.md"
+    logger.info("AI_Usage_Log.md exists: %s", ai_log_path.exists())
+    if not ai_log_path.exists():
+        failures.append("Missing docs/AI_Usage_Log.md")
 
     # 7. Check logs exist
     log_files = list((project_dir / "logs").glob("*.log"))
