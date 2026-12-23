@@ -84,7 +84,7 @@ def target_pitch_rad(h: float, gt_cfg: dict) -> float:
 
 def simulate_ascent(
     specs: dict,
-    h0: float = 78.0,
+    h0: float = 78.5,
     t_end: float = 98.58,
     dt: float = 0.05,
 ) -> dict:

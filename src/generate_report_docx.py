@@ -1271,6 +1271,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     t_tr_k_h = imp.get("transfer_time_hours") or 0.0
     t_soi_entry_h = ksp_m.get("t_soi_entry_hours") or max(0.0, t_tr_k_h - 1.40)
     dv_tli_k = tli_b.get("dv_planned_ms") or 0.0
+    err_imp_hoh = abs(bal["v_impact_mun_ms"] - v_imp_k) / max(v_imp_k, 1.0) * 100.0
     add_gost_table(
         doc,
         "Таблица 4.1 — Сравнительный анализ исторической миссии «Луна-2», математической модели и симуляции KSP",
@@ -1286,7 +1287,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
             ["Масса на MECO", "—", f"{fmt_ru(asc['mass_kg']['model_end']/1000, 3)} т", f"{fmt_ru(asc['mass_kg']['ksp_end']/1000, 3)} т", f"{fmt_ru(asc['mass_kg']['rel_end_err_pct'], 2)} %"],
             ["Импульс TLI (3-я ст.)", "~3100 м/с (с НОО)", f"{fmt_ru(bal['dv_tli_ms'], 1)} м/с", f"{fmt_ru(dv_tli_k, 1)} м/с", f"{fmt_ru(ksp_m.get('dv_tli_rel_err_pct', 0.0), 2)} %"],
             ["Время перелёта (после TLI)", f"{fmt_ru(hist['transfer_time_hours'], 1)} ч", f"{fmt_ru(bal['t_to_impact_est_hours'], 2)} ч (1-й полувиток)", f"{fmt_ru(t_tr_k_h, 2)} ч (2-й виток к СОИ)", "1,5 оборота до встречи с СОИ"],
-            ["Скорость удара АМС", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{fmt_ru(bal['v_impact_mun_ms'], 1)} м/с (Муна)", f"{fmt_ru(v_imp_k, 1)} м/с (Муна)", f"{fmt_ru(ksp_m.get('v_impact_rel_err_pct', 0.0), 2)} % (<0,7 % от СОИ)"],
+            ["Скорость удара АМС", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{fmt_ru(bal['v_impact_mun_ms'], 1)} м/с (Муна)", f"{fmt_ru(v_imp_k, 1)} м/с (Муна)", f"{fmt_ru(err_imp_hoh, 2)} % ({fmt_ru(ksp_m.get('v_impact_rel_err_pct', 0.0), 2)} % от факта СОИ)"],
         ],
         col_widths_cm=[3.9, 3.3, 3.1, 3.1, 3.1],
     )
@@ -1393,9 +1394,9 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
             ],
             [
                 "Баллистика перелёта к Муне",
-                "Сопоставить расчётный гомановский перелёт (6,45 ч) с телеметрией полёта в KSP (23,78 ч)",
+                "Сопоставить расчётный гомановский перелёт (7,42 ч) с телеметрией полёта в KSP (23,78 ч)",
                 "В таблице 4.1 оставлена заглушка «В пределах модели СОИ», а в разделе 4.3 указано, что импульс KSP «сокращает время перелёта»",
-                "Проверили telemetry_transfer.csv: импульс TLI дан без ожидания на орбите (862 с), перехват СОИ произошёл на 1,5 витке (22,38 ч + 1,40 ч = 23,78 ч), а при v_∞ = 276,35 м/с скорость удара сошлась с СОИ < 0,7 % (adc6684)",
+                "Проверили telemetry_transfer.csv: импульс TLI дан без ожидания на орбите (862 с), перехват СОИ произошёл на 1,5 витке (22,38 ч + 1,40 ч = 23,78 ч), а при v_∞ = 276,35 м/с скорость удара сошлась с СОИ с точностью 0,74 % (adc6684)",
             ],
             [
                 "Атмосфера ρ(h) и частота лога",
@@ -1455,7 +1456,16 @@ def finalize_with_word_com(
         word = win32com.client.DispatchEx("Word.Application")
         word.Visible = False
         word.DisplayAlerts = 0
-        wdoc = word.Documents.Open(str(docx_path.resolve()))
+        word.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
+        word.Options.ConfirmConversions = False
+        logger.info("Opening DOCX in Word COM: %s", docx_path)
+        wdoc = word.Documents.Open(
+            str(docx_path.resolve()),
+            ConfirmConversions=False,
+            ReadOnly=False,
+            AddToRecentFiles=False,
+            NoEncodingDialog=True,
+        )
         if wdoc.TablesOfContents.Count >= 1:
             wdoc.TablesOfContents(1).Update()
         for toc_style, left_pt in ((-20, 0.0), (-21, 18.0)):  # wdStyleTOC1, wdStyleTOC2
@@ -1470,7 +1480,9 @@ def finalize_with_word_com(
                 logger.warning("Could not adjust %s style in Word COM", toc_style, exc_info=True)
         wdoc.Fields.Update()
         wdoc.Repaginate()
+        logger.info("Saving updated DOCX via Word COM...")
         wdoc.Save()
+        logger.info("Exporting PDF via Word COM: %s", pdf_path)
         wdoc.ExportAsFixedFormat(
             OutputFileName=str(pdf_path.resolve()),
             ExportFormat=17,  # wdExportFormatPDF

@@ -744,6 +744,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     v_imp_k = imp.get("impact_orbital_speed_ms") or imp.get("impact_surface_speed_ms") or 0.0
     t_tr_k_h = imp.get("transfer_time_hours") or 0.0
     dv_tli_k = tli_b.get("dv_planned_ms") or 0.0
+    err_imp_hoh = abs(bal["v_impact_mun_ms"] - v_imp_k) / max(v_imp_k, 1.0) * 100.0
     add_styled_table(
         s12,
         0.55,
@@ -760,7 +761,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
             ["Масса на MECO", "—", f"{asc['mass_kg']['model_end']/1000:.2f} т".replace(".", ","), f"{asc['mass_kg']['ksp_end']/1000:.2f} т".replace(".", ","), f"{asc['mass_kg']['rel_end_err_pct']:.2f}%".replace(".", ",")],
             ["Импульс TLI (3-я ст.)", "~3 100 м/с (с НОО)", f"{bal['dv_tli_ms']:.1f} м/с".replace(".", ","), f"{dv_tli_k:.1f} м/с".replace(".", ","), f"{ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%".replace(".", ",")],
             ["Время перелёта (после TLI)", f"{hist['transfer_time_hours']:.1f} ч".replace(".", ","), f"{bal['t_to_impact_est_hours']:.2f} ч (1-й полувиток)".replace(".", ","), f"{t_tr_k_h:.2f} ч (2-й виток к СОИ)".replace(".", ","), "1,5 витка орбиты до СОИ"],
-            ["Скорость удара о поверхность", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)".replace(".", ","), f"{v_imp_k:.1f} м/с (Муна)".replace(".", ","), f"{ksp_m.get('v_impact_rel_err_pct', 0.0):.2f}% (<0,7% от СОИ)".replace(".", ",")],
+            ["Скорость удара о поверхность", f"{hist['impact_speed_ms']:.0f} м/с (Луна)", f"{bal['v_impact_mun_ms']:.1f} м/с (Муна)".replace(".", ","), f"{v_imp_k:.1f} м/с (Муна)".replace(".", ","), f"{fmt_ru(err_imp_hoh, 2)}% ({fmt_ru(ksp_m.get('v_impact_rel_err_pct', 0.0), 2)}% от факта СОИ)"],
         ],
         col_widths=[2.7, 2.55, 2.35, 2.35, 2.25],
         font_size=11.0,
@@ -847,8 +848,8 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
             ],
             [
                 "Перелёт к Муне",
-                "Противоречивая заглушка «в пределах СОИ» и «сокращает время перелёта» при фактических 23,78 ч vs 6,45 ч.",
-                "По telemetry_transfer.csv выявлен перехват СОИ на 1,5 витке (22,38 + 1,40 ч) и сходимость < 0,7 % при v_{∞} = 276,4 м/с (adc6684).",
+                "Противоречивая заглушка «в пределах СОИ» и «сокращает время перелёта» при фактических 23,78 ч vs 7,42 ч.",
+                "По telemetry_transfer.csv выявлен перехват СОИ на 1,5 витке (22,38 + 1,40 ч) и сходимость 0,74 % при v_{∞} = 276,4 м/с (adc6684).",
             ],
             [
                 "Атмосфера и лог",
