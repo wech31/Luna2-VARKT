@@ -108,6 +108,11 @@ def main() -> None:
                 r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
             )
             raw_underscores: list[str] = []
+            dangling_fig_re = re.compile(
+                r"(?:рисун\w*|рис\.)\s+(?:1\.|2\.|3\.|4\.[4-6]|4\.1[–-]4\.6)",
+                re.IGNORECASE,
+            )
+            dangling_figs: list[str] = []
             for p_el in root.iter(f"{w}p"):
                 is_code = any(
                     rf.attrib.get(f"{w}ascii") == "Consolas"
@@ -119,23 +124,28 @@ def main() -> None:
                 cleaned = protected_re.sub(" ", p_txt)
                 for mm in math_sub_re.finditer(cleaned):
                     raw_underscores.append(mm.group(0))
+                for dm in dangling_fig_re.finditer(p_txt):
+                    dangling_figs.append(dm.group(0))
 
             logger.info(
-                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, oMath=%d, embedded_images=%d, raw_math_underscores=%d, margins=%s",
+                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, oMath=%d, embedded_images=%d, raw_math_underscores=%d, dangling_fig_refs=%d, margins=%s",
                 docx_path.stat().st_size / 1024.0,
                 para_count,
                 tbl_count,
                 omath_count,
                 len(media),
                 len(raw_underscores),
+                len(dangling_figs),
                 margins,
             )
-            if len(media) < 12:
-                failures.append(f"Expected >= 12 embedded images in DOCX, got {len(media)}")
+            if len(media) != 3:
+                failures.append(f"Expected strictly 3 embedded images (4.1-4.3) in DOCX, got {len(media)}")
             if omath_count < 15:
                 failures.append(f"Expected >= 15 native OMML equations in DOCX, got {omath_count}")
             if raw_underscores:
                 failures.append(f"Found raw math underscores in DOCX prose/tables: {raw_underscores[:10]}")
+            if dangling_figs:
+                failures.append(f"Found dangling figure references in DOCX: {dangling_figs[:10]}")
 
     pdf_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.pdf"
     if not pdf_path.exists():
