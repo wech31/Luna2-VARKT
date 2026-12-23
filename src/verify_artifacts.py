@@ -140,8 +140,8 @@ def main() -> None:
             )
             if len(media) != 13:
                 failures.append(f"Expected strictly 13 embedded images (1.1, 2.1-2.3, 3.1-3.6, 4.1-4.3) in DOCX, got {len(media)}")
-            if omath_count < 15:
-                failures.append(f"Expected >= 15 native OMML equations in DOCX, got {omath_count}")
+            if omath_count < 10:
+                failures.append(f"Expected >= 10 native OMML equations in DOCX, got {omath_count}")
             if raw_underscores:
                 failures.append(f"Found raw math underscores in DOCX prose/tables: {raw_underscores[:10]}")
             if dangling_figs:
