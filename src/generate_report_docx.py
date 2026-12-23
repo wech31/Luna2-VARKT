@@ -1156,17 +1156,21 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_display_math(
         doc,
-        [[
-            m_sub([m_r("F")], [m_r("тяг", normal=True)]), m_delim([m_r("h")]),
-            m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]),
-            m_r(" + "), m_delim([m_sub([m_r("p")], [m_r("a")]), m_r(" − p"), m_delim([m_r("h")])]),
-            m_sub([m_r("S")], [m_r("a")]),
-            m_r(",      "),
-            m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]), m_r(" + "), m_sub([m_r("p")], [m_r("a")]), m_sub([m_r("S")], [m_r("a")]),
-            m_r(",      "),
-            m_sub([m_r("S")], [m_r("a")]), m_r(" = "),
-            m_frac([m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" − "), m_sub([m_r("F")], [m_r("0", normal=True)])], [m_sub([m_r("p")], [m_r("0", normal=True)])]),
-        ]],
+        [
+            [
+                m_sub([m_r("F")], [m_r("тяг", normal=True)]), m_delim([m_r("h")]),
+                m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]),
+                m_r(" + "), m_delim([m_sub([m_r("p")], [m_r("a")]), m_r(" − p"), m_delim([m_r("h")])]),
+                m_sub([m_r("S")], [m_r("a")]),
+                m_r(","),
+            ],
+            [
+                m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]), m_r(" + "), m_sub([m_r("p")], [m_r("a")]), m_sub([m_r("S")], [m_r("a")]),
+                m_r(",      "),
+                m_sub([m_r("S")], [m_r("a")]), m_r(" = "),
+                m_frac([m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" − "), m_sub([m_r("F")], [m_r("0", normal=True)])], [m_sub([m_r("p")], [m_r("0", normal=True)])]),
+            ],
+        ],
     )
     add_body_p(
         doc,
@@ -1229,15 +1233,19 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_display_math(
         doc,
-        [[
-            m_r("dp = −ρ "), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dh,      ρ = "),
-            m_frac([m_r("p "), m_sub([m_r("M")], [m_r("возд", normal=True)])], [m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")]),
-            m_r("    ⇒    "),
-            m_frac([m_r("dp")], [m_r("p")]), m_r(" = −"), m_frac([m_r("dh")], [m_r("H")]),
-            m_r(",      H = "),
-            m_frac([m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")], [m_sub([m_r("M")], [m_r("возд", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)])]),
-            m_r(" = 5600 "), m_r("м", normal=True),
-        ]],
+        [
+            [
+                m_r("dp = −ρ "), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dh,      ρ = "),
+                m_frac([m_r("p "), m_sub([m_r("M")], [m_r("возд", normal=True)])], [m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")]),
+                m_r(","),
+            ],
+            [
+                m_frac([m_r("dp")], [m_r("p")]), m_r(" = −"), m_frac([m_r("dh")], [m_r("H")]),
+                m_r(",      H = "),
+                m_frac([m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")], [m_sub([m_r("M")], [m_r("возд", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)])]),
+                m_r(" = 5600 "), m_r("м", normal=True),
+            ],
+        ],
     )
     add_body_p(
         doc,
@@ -1446,15 +1454,19 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_display_math(
         doc,
-        [[
-            m_r("m dv = −"), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dm  ⇒  Δ"),
-            m_sub([m_r("v")], [m_r("TLI", normal=True)]), m_r(" = "), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]),
-            m_r(" ln", normal=True), m_delim([m_frac([m_sub([m_r("m")], [m_r("03", normal=True)])], [m_sub([m_r("m")], [m_r("03", normal=True)]), m_r(" − Δ"), m_sub([m_r("m")], [m_r("3", normal=True)])])]),
-            m_r(",      "),
-            m_frac([m_subsup([m_r("v")], [m_r("уд", normal=True)], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
-            m_r(" − "), m_frac([m_sub([m_r("μ")], [m_r("Муна", normal=True)])], [m_sub([m_r("R")], [m_r("Муна", normal=True)])]),
-            m_r(" = "), m_frac([m_subsup([m_r("v")], [m_r("∞")], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
-        ]],
+        [
+            [
+                m_r("m dv = −"), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dm  ⇒  Δ"),
+                m_sub([m_r("v")], [m_r("TLI", normal=True)]), m_r(" = "), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]),
+                m_r(" ln", normal=True), m_delim([m_frac([m_sub([m_r("m")], [m_r("03", normal=True)])], [m_sub([m_r("m")], [m_r("03", normal=True)]), m_r(" − Δ"), m_sub([m_r("m")], [m_r("3", normal=True)])])]),
+                m_r(","),
+            ],
+            [
+                m_frac([m_subsup([m_r("v")], [m_r("уд", normal=True)], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
+                m_r(" − "), m_frac([m_sub([m_r("μ")], [m_r("Муна", normal=True)])], [m_sub([m_r("R")], [m_r("Муна", normal=True)])]),
+                m_r(" = "), m_frac([m_subsup([m_r("v")], [m_r("∞")], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
+            ],
+        ],
     )
     add_formula(
         doc,
