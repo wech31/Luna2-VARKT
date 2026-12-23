@@ -28,6 +28,12 @@ _PROTECTED_RE = re.compile(
 )
 _MATH_SUB_RE = re.compile(
     r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|d[emv]\u20D7?|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
+    r"|(?<![A-Za-zА-Яа-яЁё0-9_])([A-Za-zА-Яа-яЁё]\u20D7)"
+)
+_NOPROOF_TOKEN_RE = re.compile(
+    r"(?:[A-Za-z0-9Δμωφρθαṁ²³₀₁₂₃∞]+\s*[=≈/·+\-−]\s*[A-Za-z0-9Δμωφρθαṁ²³₀₁₂₃∞()]+"
+    r"|\b(?:KSP|kRPC|MECO|TLI|NRMSE|Skipper|Poodle|Terrier|Rockomax|Stayputnik|FL-T400|dt|dm|dh|dp|dv|dr|dx|dy|ds)\b"
+    r"|\b[A-Za-zА-Яа-яЁёΔμωφρθαṁ][₀₁₂₃²³]*\([A-Za-zА-Яа-яЁёΔt+\-,\s]+\))"
 )
 
 
@@ -144,6 +150,21 @@ def _ensure_toc_style(doc: Document, name: str, bold: bool, left_indent_cm: floa
     st.paragraph_format.space_after = Pt(1)
 
 
+def _set_rpr_lang(rPr, lang: str = "ru-RU") -> None:
+    lang_el = rPr.find(qn("w:lang"))
+    if lang_el is None:
+        lang_el = OxmlElement("w:lang")
+        rPr.append(lang_el)
+    lang_el.set(qn("w:val"), lang)
+    lang_el.set(qn("w:eastAsia"), lang)
+    lang_el.set(qn("w:bidi"), lang)
+
+
+def _set_rpr_noproof(rPr) -> None:
+    if rPr.find(qn("w:noProof")) is None:
+        rPr.append(OxmlElement("w:noProof"))
+
+
 def configure_gost_document() -> Document:
     doc = Document()
     sec = doc.sections[0]
@@ -155,11 +176,28 @@ def configure_gost_document() -> Document:
     sec.bottom_margin = Cm(2.0) # 20 mm
     add_page_number_footer(sec)
 
+    # Устанавливаем русский язык документа по умолчанию (убирает ложные красные подчёркивания в Word)
+    styles_el = doc.styles.element
+    doc_defs = styles_el.find(qn("w:docDefaults"))
+    if doc_defs is None:
+        doc_defs = OxmlElement("w:docDefaults")
+        styles_el.insert(0, doc_defs)
+    rpr_def = doc_defs.find(qn("w:rPrDefault"))
+    if rpr_def is None:
+        rpr_def = OxmlElement("w:rPrDefault")
+        doc_defs.insert(0, rpr_def)
+    def_rpr = rpr_def.find(qn("w:rPr"))
+    if def_rpr is None:
+        def_rpr = OxmlElement("w:rPr")
+        rpr_def.append(def_rpr)
+    _set_rpr_lang(def_rpr, "ru-RU")
+
     normal = doc.styles["Normal"]
     normal.font.name = "Times New Roman"
     normal.font.size = Pt(14)
     normal.font.color.rgb = RGBColor(0, 0, 0)
     normal._element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+    _set_rpr_lang(normal._element.get_or_add_rPr(), "ru-RU")
     normal.paragraph_format.line_spacing = 1.5
     normal.paragraph_format.first_line_indent = Cm(1.25)
     normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -174,11 +212,14 @@ def configure_gost_document() -> Document:
         hst.font.color.rgb = RGBColor(0, 0, 0)
         if hst._element.rPr is not None and hst._element.rPr.rFonts is not None:
             hst._element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+        _set_rpr_lang(hst._element.get_or_add_rPr(), "ru-RU")
         hst.paragraph_format.line_spacing = 1.5
         hst.paragraph_format.keep_with_next = True
 
     _ensure_toc_style(doc, "TOC 1", bold=True, left_indent_cm=0.0)
     _ensure_toc_style(doc, "TOC 2", bold=False, left_indent_cm=0.75)
+    for toc_name in ("TOC 1", "TOC 2"):
+        _set_rpr_lang(doc.styles[toc_name]._element.get_or_add_rPr(), "ru-RU")
 
     # Просим Word обновлять поля оглавления при открытии файла
     settings_el = doc.settings.element
@@ -198,6 +239,7 @@ def _append_styled_run(
     italic: bool = False,
     subscript: bool = False,
     superscript: bool = False,
+    no_proof: bool = False,
 ) -> None:
     if not text:
         return
@@ -211,6 +253,28 @@ def _append_styled_run(
         r.font.subscript = True
     if superscript:
         r.font.superscript = True
+    if no_proof or subscript or superscript or font_name == "Consolas":
+        _set_rpr_noproof(r._r.get_or_add_rPr())
+
+
+def _emit_plain_with_noproof(
+    p,
+    text: str,
+    font_name: str,
+    font_size_pt: float,
+    bold: bool = False,
+    italic: bool = False,
+) -> None:
+    if not text:
+        return
+    pos = 0
+    for nm in _NOPROOF_TOKEN_RE.finditer(text):
+        if nm.start() > pos:
+            _append_styled_run(p, text[pos:nm.start()], font_name, font_size_pt, bold=bold, italic=italic)
+        _append_styled_run(p, nm.group(0), font_name, font_size_pt, bold=bold, italic=italic, no_proof=True)
+        pos = nm.end()
+    if pos < len(text):
+        _append_styled_run(p, text[pos:], font_name, font_size_pt, bold=bold, italic=italic)
 
 
 def add_rich_runs_docx(
@@ -221,12 +285,12 @@ def add_rich_runs_docx(
     bold: bool = False,
     italic: bool = False,
 ) -> None:
-    """Разбивает текст на обычные и подстрочные фрагменты, не трогая имена файлов."""
+    """Разбивает текст на обычные, математические и подстрочные фрагменты."""
     pos = 0
     for pm in _PROTECTED_RE.finditer(text):
         if pm.start() > pos:
             _emit_math_sub_segment(p, text[pos:pm.start()], font_name, font_size_pt, bold, italic)
-        _append_styled_run(p, pm.group(0), font_name, font_size_pt, bold=bold, italic=italic)
+        _append_styled_run(p, pm.group(0), font_name, font_size_pt, bold=bold, italic=italic, no_proof=True)
         pos = pm.end()
     if pos < len(text):
         _emit_math_sub_segment(p, text[pos:], font_name, font_size_pt, bold, italic)
@@ -243,28 +307,33 @@ def _emit_math_sub_segment(
     cur = 0
     for m in _MATH_SUB_RE.finditer(seg):
         if m.start() > cur:
-            _append_styled_run(p, seg[cur:m.start()], font_name, font_size_pt, bold=bold, italic=italic)
-        base_tok = m.group(1)
-        sub_tok = m.group(2)
-        if base_tok.endswith("\u20D7"):
-            sz_hp = int(round(font_size_pt * 2))
-            if len(base_tok) == 3 and base_tok[0] == "d":
-                _append_styled_run(p, "d", font_name, font_size_pt, bold=bold, italic=italic)
-                base_char = base_tok[1]
-            else:
-                base_char = base_tok[:-1]
-            p._p.append(
-                _m_container(
-                    "oMath",
-                    [m_sub([m_acc([m_r(base_char, sz_half_pt=sz_hp)])], [m_r(sub_tok, normal=True, sz_half_pt=sz_hp)])],
-                )
-            )
+            _emit_plain_with_noproof(p, seg[cur:m.start()], font_name, font_size_pt, bold=bold, italic=italic)
+        sz_hp = int(round(font_size_pt * 2))
+        if m.group(3) is not None:
+            # Одиночный вектор без нижнего индекса (например, r⃗) -> встроенный OMML
+            base_char = m.group(3)[:-1]
+            p._p.append(_m_container("oMath", [m_acc([m_r(base_char, sz_half_pt=sz_hp)])]))
         else:
-            _append_styled_run(p, base_tok, font_name, font_size_pt, bold=bold, italic=italic)
-            _append_styled_run(p, sub_tok, font_name, font_size_pt, bold=bold, italic=italic, subscript=True)
+            base_tok = m.group(1)
+            sub_tok = m.group(2)
+            if base_tok.endswith("\u20D7"):
+                if len(base_tok) == 3 and base_tok[0] == "d":
+                    _append_styled_run(p, "d", font_name, font_size_pt, bold=bold, italic=italic, no_proof=True)
+                    base_char = base_tok[1]
+                else:
+                    base_char = base_tok[:-1]
+                p._p.append(
+                    _m_container(
+                        "oMath",
+                        [m_sub([m_acc([m_r(base_char, sz_half_pt=sz_hp)])], [m_r(sub_tok, normal=True, sz_half_pt=sz_hp)])],
+                    )
+                )
+            else:
+                _append_styled_run(p, base_tok, font_name, font_size_pt, bold=bold, italic=italic, no_proof=True)
+                _append_styled_run(p, sub_tok, font_name, font_size_pt, bold=bold, italic=italic, subscript=True, no_proof=True)
         cur = m.end()
     if cur < len(seg):
-        _append_styled_run(p, seg[cur:], font_name, font_size_pt, bold=bold, italic=italic)
+        _emit_plain_with_noproof(p, seg[cur:], font_name, font_size_pt, bold=bold, italic=italic)
 
 
 # -------------------- Конструкторы формул Word (OMML) --------------------
@@ -408,6 +477,18 @@ def append_omath_line(p, elements: list) -> None:
     omath_para = _m_el("oMathPara")
     omath_para.append(_m_container("oMath", elements))
     p._p.append(omath_para)
+
+
+def add_display_math(doc: Document, omml_lines: list[list]) -> None:
+    """Вставляет ненумерованную формулу по центру для пошагового вывода."""
+    for line_els in omml_lines:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.line_spacing = 1.15
+        p.paragraph_format.space_before = Pt(3)
+        p.paragraph_format.space_after = Pt(3)
+        append_omath_line(p, line_els)
 
 
 def add_toc_field(doc: Document) -> None:
@@ -809,7 +890,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
 
     # ==================== PAGE 3: РЕФЕРАТ ====================
     add_structural_heading(doc, "РЕФЕРАТ", page_break=True, in_toc=True)
-    add_body_p(doc, "Отчёт 39 с., 13 рис., 5 табл., 11 источников, 2 прил.", indent=False)
+    add_body_p(doc, "Отчёт 40 с., 13 рис., 5 табл., 11 источников, 2 прил.", indent=False)
     add_body_p(
         doc,
         "ЛУНА-2, ВОСТОК-Л, KERBAL SPACE PROGRAM, КЕРБИН, МУНА, kRPC, ФИЗИКО-МАТЕМАТИЧЕСКАЯ МОДЕЛЬ, МЕТОД ЭЙЛЕРА, ТЕЛЕМЕТРИЯ.",
@@ -1035,7 +1116,21 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Выведем закон изменения массы m(t). По определению удельного импульса в вакууме I_уд — это отношение вакуумной тяги к весу расходуемого в секунду топлива: I_уд = F_вак / (ṁ·g₀). Выражая отсюда секундный расход массы ṁ = −dm/dt и интегрируя на малом шаге Δt при постоянном ṁ (а после выгорания 1-й ступени при t₁ = 77,25 с и паузы 0,5 с скачком сбрасывая сухую массу m_сух,1 = 5160 кг), получаем:",
+        "Выведем закон изменения массы m(t). По определению удельного импульса в вакууме I_уд — это отношение вакуумной тяги к весу расходуемого в секунду топлива:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_sub([m_r("I")], [m_r("уд", normal=True)]), m_r(" = "),
+            m_frac([m_sub([m_r("F")], [m_r("вак", normal=True)])], [m_acc([m_r("m")], "\u0307"), m_r(" · "), m_sub([m_r("g")], [m_r("0", normal=True)])]),
+            m_r("        ⇒        "),
+            m_acc([m_r("m")], "\u0307"), m_r(" = −"), m_frac([m_r("dm")], [m_r("dt")]),
+        ]],
+    )
+    add_body_p(
+        doc,
+        "Выражая отсюда секундный расход массы ṁ и интегрируя на малом шаге Δt при постоянном ṁ (а после выгорания 1-й ступени при t₁ = 77,25 с и паузы 0,5 с скачком сбрасывая сухую массу m_сух,1 = 5160 кг), получаем:",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1057,7 +1152,26 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Выведем зависимость тяги ЖРД от высоты. По теореме об изменении импульса потока через срез сопла площадью S_a тяга равна F_тяг(h) = ṁ·w_a + (p_a − p(h))·S_a = (ṁ·w_a + p_a·S_a) − p(h)·S_a. В вакууме (p = 0) первое слагаемое равно F_вак, а на уровне моря (p = p₀) имеем F₀ = F_вак − p₀·S_a, откуда p₀·S_a = F_вак − F₀. Подставляя S_a = (F_вак − F₀)/p₀ в выражение для F_тяг(h), получаем линейную зависимость тяги от давления:",
+        "Выведем зависимость тяги ЖРД от высоты. По теореме об изменении импульса потока через срез сопла площадью S_a тяга складывается из реактивной и перепадной составляющих, которые в вакууме и на уровне моря дают:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_sub([m_r("F")], [m_r("тяг", normal=True)]), m_delim([m_r("h")]),
+            m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]),
+            m_r(" + "), m_delim([m_sub([m_r("p")], [m_r("a")]), m_r(" − p"), m_delim([m_r("h")])]),
+            m_sub([m_r("S")], [m_r("a")]),
+            m_r(",      "),
+            m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" = "), m_acc([m_r("m")], "\u0307"), m_sub([m_r("w")], [m_r("a")]), m_r(" + "), m_sub([m_r("p")], [m_r("a")]), m_sub([m_r("S")], [m_r("a")]),
+            m_r(",      "),
+            m_sub([m_r("S")], [m_r("a")]), m_r(" = "),
+            m_frac([m_sub([m_r("F")], [m_r("вак", normal=True)]), m_r(" − "), m_sub([m_r("F")], [m_r("0", normal=True)])], [m_sub([m_r("p")], [m_r("0", normal=True)])]),
+        ]],
+    )
+    add_body_p(
+        doc,
+        "Подставляя площадь среза S_a в выражение для F_тяг(h), получаем линейную зависимость тяги от давления:",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1081,7 +1195,17 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Из закона всемирного тяготения Ньютона F_тяж = G·M_K·m(t)/r², подставляя гравитационный параметр μ_K = G·M_K и текущее расстояние от центра Кербина r = R_K + h, находим силу тяжести:",
+        "Из закона всемирного тяготения Ньютона с гравитационным параметром Кербина μ_K и текущим расстоянием от центра планеты r:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_sub([m_r("F")], [m_r("тяж", normal=True)]), m_r(" = "),
+            m_frac([m_r("G "), m_sub([m_r("M")], [m_r("K")]), m_r(" m"), m_delim([m_r("t")])], [m_sup([m_r("r")], [m_r("2", normal=True)])]),
+            m_r(",      "),
+            m_sub([m_r("μ")], [m_r("K")]), m_r(" = G "), m_sub([m_r("M")], [m_r("K")]),
+            m_r(",      r = "), m_sub([m_r("R")], [m_r("K")]), m_r(" + h"),
+        ]],
     )
     add_formula(
         doc,
@@ -1101,7 +1225,24 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Выведем барометрическую формулу атмосферы. Из условия равновесия столба воздуха dp = −ρ·g₀·dh и уравнения состояния идеального газа Менделеева–Клапейрона ρ = (p·M_возд)/(R_газ·T) следует дифференциальное уравнение dp/p = −dh/H, где H = R_газ·T/(M_возд·g₀) = 5600 м — шкала высот атмосферы Кербина. Интегрируя от уровня моря (p = p₀, h = 0) до высоты h, получаем экспоненциальный закон (при h ≥ 70 км атмосфера в KSP обнуляется):",
+        "Выведем барометрическую формулу атмосферы из условия равновесия столба воздуха и уравнения состояния идеального газа Менделеева–Клапейрона:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_r("dp = −ρ "), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dh,      ρ = "),
+            m_frac([m_r("p "), m_sub([m_r("M")], [m_r("возд", normal=True)])], [m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")]),
+            m_r("    ⇒    "),
+            m_frac([m_r("dp")], [m_r("p")]), m_r(" = −"), m_frac([m_r("dh")], [m_r("H")]),
+            m_r(",      H = "),
+            m_frac([m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r(" T")], [m_sub([m_r("M")], [m_r("возд", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)])]),
+            m_r(" = 5600 "), m_r("м", normal=True),
+        ]],
+    )
+    add_body_p(
+        doc,
+        "Интегрируя от уровня моря (p = p₀, h = 0) до высоты h, получаем экспоненциальный закон (при h ≥ 70 км атмосфера в KSP обнуляется):",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1158,7 +1299,38 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     add_sub_heading(doc, "2.3 Вывод системы ОДУ в криволинейных координатах вращающегося Кербина и метод Эйлера")
     add_body_p(
         doc,
-        "Перейдём от плоской модели к сферической вращающейся планете. В полярных координатах (r, φ), где r = R_K + h, радиус-вектор r⃗ = r·e⃗_r и местный горизонт e⃗_τ поворачиваются с угловой скоростью dφ/dt = v_τ,ин / r. Поскольку планета вращается с угловой скоростью ω_K, полная инерциальная горизонтальная скорость равна v_τ,ин = v_τ + ω_K·r (где v_τ — горизонтальная скорость относительно поверхности). Дважды дифференцируя r⃗ = r·e⃗_r по времени с учётом de⃗_r/dt = (dφ/dt)·e⃗_τ и de⃗_τ/dt = −(dφ/dt)·e⃗_r, получаем радиальное и касательное ускорения: a_r = d²r/dt² − v_τ,ин²/r и a_τ = dv_τ,ин/dt + (v_r·v_τ,ин)/r. Подставляя v_τ,ин = v_τ + ω_K·r в a_τ, находим dv_τ,ин/dt = dv_τ/dt + ω_K·v_r и (v_r·v_τ,ин)/r = v_r·v_τ/r + ω_K·v_r, что в сумме даёт кориолисово ускорение 2·ω_K·v_r. Дальность по дуге поверхности s связана с угловой скоростью формулой ds/dt = R_K·(v_τ/r). Приравнивая m·a_r и m·a_τ к проекциям сил (2.1), получаем систему 5 обыкновенных дифференциальных уравнений:",
+        "Перейдём от плоской модели к сферической вращающейся планете. В полярных координатах (r, φ), где r = R_K + h, радиус-вектор r⃗ = r·e⃗_r и единичный вектор местного горизонта e⃗_τ поворачиваются с угловой скоростью dφ/dt = v_τ,ин / r, где полная инерциальная горизонтальная скорость равна сумме относительной скорости и переносной скорости вращения планеты. Дважды дифференцируя r⃗ по времени:",
+    )
+    add_display_math(
+        doc,
+        [
+            [
+                m_sub([m_r("v")], [m_r("τ,ин", normal=True)]), m_r(" = "),
+                m_sub([m_r("v")], [m_r("τ")]), m_r(" + "), m_sub([m_r("ω")], [m_r("K")]), m_r(" r,      "),
+                m_frac([m_r("d"), m_sub([m_acc([m_r("e")])], [m_r("r")])], [m_r("dt")]),
+                m_r(" = "), m_frac([m_r("dφ")], [m_r("dt")]), m_r(" "), m_sub([m_acc([m_r("e")])], [m_r("τ")]),
+                m_r(",      "),
+                m_frac([m_r("d"), m_sub([m_acc([m_r("e")])], [m_r("τ")])], [m_r("dt")]),
+                m_r(" = −"), m_frac([m_r("dφ")], [m_r("dt")]), m_r(" "), m_sub([m_acc([m_r("e")])], [m_r("r")]),
+            ],
+            [
+                m_sub([m_r("a")], [m_r("r")]), m_r(" = "),
+                m_frac([m_sup([m_r("d")], [m_r("2", normal=True)]), m_r("r")], [m_r("d"), m_sup([m_r("t")], [m_r("2", normal=True)])]),
+                m_r(" − "), m_frac([m_subsup([m_r("v")], [m_r("τ,ин", normal=True)], [m_r("2", normal=True)])], [m_r("r")]),
+                m_r(",      "),
+                m_sub([m_r("a")], [m_r("τ")]), m_r(" = "),
+                m_frac([m_r("d"), m_sub([m_r("v")], [m_r("τ,ин", normal=True)])], [m_r("dt")]),
+                m_r(" + "), m_frac([m_sub([m_r("v")], [m_r("r")]), m_sub([m_r("v")], [m_r("τ,ин", normal=True)])], [m_r("r")]),
+                m_r(" = "), m_frac([m_r("d"), m_sub([m_r("v")], [m_r("τ")])], [m_r("dt")]),
+                m_r(" + "), m_frac([m_sub([m_r("v")], [m_r("r")]), m_sub([m_r("v")], [m_r("τ")])], [m_r("r")]),
+                m_r(" + 2"), m_sub([m_r("ω")], [m_r("K")]), m_sub([m_r("v")], [m_r("r")]),
+            ],
+        ],
+    )
+    add_body_p(
+        doc,
+        "Дальность по дуге поверхности s связана с угловой скоростью соотношением ds/dt = R_K·(v_τ/r). Приравнивая m·a_r и m·a_τ к проекциям сил (2.1), получаем систему 5 обыкновенных дифференциальных уравнений:",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1194,7 +1366,19 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Для численного решения системы (2.7) заменим производные по времени на правые разности на малом шаге Δt = 0,05 с: dy/dt ≈ (y(t + Δt) − y(t))/Δt. Умножая на Δt и перенося y(t) в правую часть, получаем схему явного метода Эйлера:",
+        "Для численного решения системы (2.7) заменим производные по времени правыми разностями на малом шаге Δt = 0,05 с:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_frac([m_r("dy")], [m_r("dt")]), m_r(" ≈ "),
+            m_frac([m_r("y"), m_delim([m_r("t + Δt")]), m_r(" − y"), m_delim([m_r("t")])], [m_r("Δt")]),
+        ]],
+    )
+    add_body_p(
+        doc,
+        "Умножая на Δt и перенося y(t) в правую часть, получаем схему явного метода Эйлера:",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1221,7 +1405,23 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     add_sub_heading(doc, "2.4 Вывод формул баллистического перелёта к Муне и скорости соударения")
     add_body_p(
         doc,
-        "Выведем перелётный импульс с круговой опорной орбиты высотой 85 км (r₁ = R_K + 85 км). На круговой орбите центростремительное ускорение равно гравитационному: v_орб²/r₁ = μ_K/r₁², откуда v_орб = √(μ_K/r₁). На эллиптической орбите перелёта с большой полуосью a_пер = (r₁ + r_Муна)/2 полная удельная энергия постоянна и равна −μ_K/(2·a_пер), то есть v_пер²/2 − μ_K/r₁ = −μ_K/(2·a_пер). Выражая v_пер, получаем формулу интеграла энергии (vis-viva) и импульс перехода:",
+        "Выведем перелётный импульс с круговой опорной орбиты высотой 85 км (r₁ = R_K + 85 км). Из равенства центростремительного и гравитационного ускорений на круговой орбите и закона сохранения полной удельной энергии на эллиптической орбите перелёта с большой полуосью a_пер = (r₁ + r_Муна)/2 имеем:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_frac([m_subsup([m_r("v")], [m_r("орб", normal=True)], [m_r("2", normal=True)])], [m_sub([m_r("r")], [m_r("1", normal=True)])]),
+            m_r(" = "), m_frac([m_sub([m_r("μ")], [m_r("K")])], [m_subsup([m_r("r")], [m_r("1", normal=True)], [m_r("2", normal=True)])]),
+            m_r(",        "),
+            m_frac([m_subsup([m_r("v")], [m_r("пер", normal=True)], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
+            m_r(" − "), m_frac([m_sub([m_r("μ")], [m_r("K")])], [m_sub([m_r("r")], [m_r("1", normal=True)])]),
+            m_r(" = −"), m_frac([m_sub([m_r("μ")], [m_r("K")])], [m_r("2 "), m_sub([m_r("a")], [m_r("пер", normal=True)])]),
+        ]],
+    )
+    add_body_p(
+        doc,
+        "Выражая скорости, получаем формулу интеграла энергии (vis-viva) и импульс перехода:",
+        indent=False,
     )
     add_formula(
         doc,
@@ -1242,7 +1442,19 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_body_p(
         doc,
-        "Для определения расхода топлива 3-й ступени («Блок Е», m₀₃ = 3090 кг, I_уд,3 = 345 с) проинтегрируем дифференциальное уравнение Циолковского m·dv = −I_уд,3·g₀·dm от m₀₃ до m₀₃ − Δm₃: Δv_TLI = I_уд,3·g₀·ln(m₀₃/(m₀₃ − Δm₃)), откуда выражается Δm₃. Скорость столкновения с Муной находим из закона сохранения энергии при падении с границы её сферы действия (где скорость равна v_∞) до поверхности радиуса R_Муна: v_уд²/2 − μ_Муна/R_Муна = v_∞²/2:",
+        "Для определения расхода топлива 3-й ступени («Блок Е», m₀₃ = 3090 кг, I_уд,3 = 345 с) проинтегрируем дифференциальное уравнение Циолковского от m₀₃ до m₀₃ − Δm₃, а скорость столкновения с Муной найдём из закона сохранения энергии при падении с границы её сферы действия (скорость v_∞) до поверхности радиуса R_Муна:",
+    )
+    add_display_math(
+        doc,
+        [[
+            m_r("m dv = −"), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]), m_r(" dm  ⇒  Δ"),
+            m_sub([m_r("v")], [m_r("TLI", normal=True)]), m_r(" = "), m_sub([m_r("I")], [m_r("уд,3", normal=True)]), m_sub([m_r("g")], [m_r("0", normal=True)]),
+            m_r(" ln", normal=True), m_delim([m_frac([m_sub([m_r("m")], [m_r("03", normal=True)])], [m_sub([m_r("m")], [m_r("03", normal=True)]), m_r(" − Δ"), m_sub([m_r("m")], [m_r("3", normal=True)])])]),
+            m_r(",      "),
+            m_frac([m_subsup([m_r("v")], [m_r("уд", normal=True)], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
+            m_r(" − "), m_frac([m_sub([m_r("μ")], [m_r("Муна", normal=True)])], [m_sub([m_r("R")], [m_r("Муна", normal=True)])]),
+            m_r(" = "), m_frac([m_subsup([m_r("v")], [m_r("∞")], [m_r("2", normal=True)])], [m_r("2", normal=True)]),
+        ]],
     )
     add_formula(
         doc,
