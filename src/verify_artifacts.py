@@ -109,7 +109,7 @@ def main() -> None:
             )
             raw_underscores: list[str] = []
             dangling_fig_re = re.compile(
-                r"(?:рисун\w*|рис\.)\s+(?:1\.|2\.|3\.|4\.[4-6]|4\.1[–-]4\.6)",
+                r"(?:рисун\w*|рис\.)\s+(?:4\.[4-6]|4\.1[–-]4\.6)",
                 re.IGNORECASE,
             )
             dangling_figs: list[str] = []
@@ -138,8 +138,8 @@ def main() -> None:
                 len(dangling_figs),
                 margins,
             )
-            if len(media) != 3:
-                failures.append(f"Expected strictly 3 embedded images (4.1-4.3) in DOCX, got {len(media)}")
+            if len(media) != 13:
+                failures.append(f"Expected strictly 13 embedded images (1.1, 2.1-2.3, 3.1-3.6, 4.1-4.3) in DOCX, got {len(media)}")
             if omath_count < 15:
                 failures.append(f"Expected >= 15 native OMML equations in DOCX, got {omath_count}")
             if raw_underscores:
