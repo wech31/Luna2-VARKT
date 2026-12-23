@@ -152,9 +152,30 @@ def main() -> None:
         failures.append("Missing docs/Презентация_Луна2_ВАРКТ.pptx")
     else:
         prs = Presentation(str(pptx_path))
-        logger.info("PPTX presentation check: slides=%d, size=%.1f KB", len(prs.slides), pptx_path.stat().st_size / 1024.0)
+        pptx_raw_underscores: list[str] = []
+        for s_idx, slide in enumerate(prs.slides, start=1):
+            for shp in slide.shapes:
+                texts: list[str] = []
+                if shp.has_text_frame:
+                    texts.append(shp.text_frame.text)
+                if shp.has_table:
+                    for row in shp.table.rows:
+                        for cell in row.cells:
+                            texts.append(cell.text_frame.text)
+                for txt in texts:
+                    cleaned = protected_re.sub(" ", txt)
+                    for mm in math_sub_re.finditer(cleaned):
+                        pptx_raw_underscores.append(f"S{s_idx}:{mm.group(0)}")
+        logger.info(
+            "PPTX presentation check: slides=%d, size=%.1f KB, raw_math_underscores=%d",
+            len(prs.slides),
+            pptx_path.stat().st_size / 1024.0,
+            len(pptx_raw_underscores),
+        )
         if len(prs.slides) != 15:
             failures.append(f"Expected 15 slides in PPTX, got {len(prs.slides)}")
+        if pptx_raw_underscores:
+            failures.append(f"Found raw math underscores in PPTX: {pptx_raw_underscores[:10]}")
 
     # 5. Verify MP4 video MVP
     mp4_path = project_dir / "video" / "Luna2_Video_Report_MVP.mp4"

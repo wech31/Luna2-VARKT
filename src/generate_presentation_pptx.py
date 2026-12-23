@@ -7,6 +7,9 @@ import pathlib
 import re
 import time
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
@@ -15,10 +18,18 @@ from pptx.util import Inches, Pt
 
 
 LOGGER_NAME = "generate_presentation_pptx"
+_SUP_MAP = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
 
 
 def fmt_ru(val: float, digits: int = 2) -> str:
     return f"{val:.{digits}f}".replace(".", ",")
+
+
+def fmt_sci_ru(val: float, digits: int = 3) -> str:
+    s = f"{val:.{digits}e}"
+    mant, exp = s.split("e")
+    exp_str = str(int(exp)).translate(_SUP_MAP)
+    return f"{mant.replace('.', ',')}·10{exp_str}"
 
 
 def add_rich_runs(
@@ -186,12 +197,8 @@ def add_styled_table(
         cell.fill.fore_color.rgb = NAVY
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = cell.text_frame.paragraphs[0]
-        p.text = htext
-        p.font.name = "Arial"
-        p.font.size = Pt(font_size)
-        p.font.bold = True
-        p.font.color.rgb = WHITE
         p.alignment = PP_ALIGN.CENTER
+        add_rich_runs(p, htext, font_size=font_size, color=WHITE, bold=True)
 
     for r_idx, rdata in enumerate(rows, start=1):
         bg_c = WHITE if r_idx % 2 == 1 else ROW_ALT
@@ -201,11 +208,8 @@ def add_styled_table(
             cell.fill.fore_color.rgb = bg_c
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = cell.text_frame.paragraphs[0]
-            p.text = val
-            p.font.name = "Arial"
-            p.font.size = Pt(font_size)
-            p.font.color.rgb = TEXT_DARK
             p.alignment = PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER
+            add_rich_runs(p, val, font_size=font_size, color=TEXT_DARK, bold=False)
 
 
 def add_pic_fit(
@@ -223,6 +227,169 @@ def add_pic_fit(
     x = left + (max_w - w) / 2.0
     y = top + (max_h - h) / 2.0
     slide.shapes.add_picture(str(img_path), Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+
+
+def render_slide5_formulas(out_path: pathlib.Path, logger: logging.Logger) -> pathlib.Path:
+    """Render 300-DPI mathtext card for Slide 5 active-ascent physical laws."""
+    with plt.rc_context({"font.family": "DejaVu Sans", "mathtext.fontset": "dejavusans"}):
+        fig, ax = plt.subplots(figsize=(6.2, 4.1), dpi=300)
+        fig.patch.set_facecolor("white")
+        ax.set_facecolor("white")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        ax.axis("off")
+
+        sections = [
+            (
+                0.93,
+                "1. Уравнение Мещерского (переменная масса):",
+                0.815,
+                r"$m(t)\,\frac{d\vec{v}}{dt} = \vec{F}_{\mathrm{тяг}}(h) + \vec{F}_{\mathrm{аэро}}(h,\vec{v}) + \vec{F}_{\mathrm{тяж}}(h)$",
+                12.8,
+                0.71,
+            ),
+            (
+                0.65,
+                "2. Высотная тяга ЖРД и секундный расход:",
+                0.525,
+                r"$F_{\mathrm{тяг},i}(h) = F_{\mathrm{вак},i} - (F_{\mathrm{вак},i} - F_{\mathrm{ур.м},i})\,\frac{p(h)}{p_0}, \quad \dot{m}_i = \frac{F_{\mathrm{вак},i}}{I_{\mathrm{sp},\mathrm{вак},i}\,g_0}$",
+                11.3,
+                0.415,
+            ),
+            (
+                0.355,
+                "3. Стандартная атмосфера Кербина (0–70 км):",
+                0.24,
+                r"$\rho(h) = \frac{p(h)\,M_{\mathrm{возд}}}{R_{\mathrm{газ}}\,T(h)}, \qquad \frac{dp}{dh} = -\rho(h)\,g_0$",
+                12.3,
+                0.145,
+            ),
+            (
+                0.095,
+                "4. Аэродинамическое сопротивление (пик при $M \\approx 1{,}05$):",
+                0.025,
+                r"$F_{\mathrm{аэро}}(h, v) = \frac{1}{2}\,C_d(M)\,\rho(h)\,S\,v^2$",
+                12.5,
+                None,
+            ),
+        ]
+        for y_lbl, lbl, y_eq, eq, fsz, y_div in sections:
+            ax.text(0.03, y_lbl, lbl, ha="left", va="center", fontsize=10.5, fontweight="bold", color="#0f2041")
+            ax.text(0.50, y_eq, eq, ha="center", va="center", fontsize=fsz, color="#19202c")
+            if y_div is not None:
+                ax.plot([0.03, 0.97], [y_div, y_div], color="#dce6f2", lw=1.1)
+
+        plt.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.02)
+        fig.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.06, facecolor="white")
+        plt.close(fig)
+    logger.info("Saved Slide 5 physics formulas card to %s", out_path)
+    return out_path
+
+
+def render_slide7_formulas(
+    out_path: pathlib.Path, bal: dict, logger: logging.Logger
+) -> pathlib.Path:
+    """Render 300-DPI mathtext card for Slide 7 Mun transfer ballistics."""
+    v_orb_s = fmt_ru(bal["v_parking_ms"], 1)
+    v_tli_s = fmt_ru(bal["v_tli_periapsis_ms"], 1)
+    dv_tli_s = fmt_ru(bal["dv_tli_ms"], 1)
+    dm3_s = fmt_ru(bal["stage3_fuel_tli_kg"], 1)
+    v_inf_s = fmt_ru(bal["v_inf_mun_ms"], 1)
+    v_imp_s = fmt_ru(bal["v_impact_mun_ms"], 1)
+
+    with plt.rc_context({"font.family": "DejaVu Sans", "mathtext.fontset": "dejavusans"}):
+        fig, ax = plt.subplots(figsize=(6.2, 4.25), dpi=300)
+        fig.patch.set_facecolor("white")
+        ax.set_facecolor("white")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        ax.axis("off")
+
+        ax.text(
+            0.03,
+            0.945,
+            "1. Опорная орбита ($h = 85$ км) и импульс TLI (vis-viva):",
+            ha="left",
+            va="center",
+            fontsize=10.4,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.text(
+            0.50,
+            0.84,
+            rf"$v_{{\mathrm{{орб}}}} = \sqrt{{\frac{{\mu_K}}{{r_1}}}} = {v_orb_s}\ \mathrm{{м/с}}$",
+            ha="center",
+            va="center",
+            fontsize=12.2,
+            color="#19202c",
+        )
+        ax.text(
+            0.50,
+            0.70,
+            rf"$v_{{\mathrm{{TLI}}}} = \sqrt{{\mu_K \left(\frac{{2}}{{r_1}} - \frac{{1}}{{a_{{\mathrm{{пер}}}}}}\right)}} = {v_tli_s}\ \mathrm{{м/с}}$",
+            ha="center",
+            va="center",
+            fontsize=12.2,
+            color="#19202c",
+        )
+        ax.text(
+            0.50,
+            0.575,
+            rf"$\Delta v_{{\mathrm{{TLI}}}} = v_{{\mathrm{{TLI}}}} - v_{{\mathrm{{орб}}}} = {dv_tli_s}\ \mathrm{{м/с}}$",
+            ha="center",
+            va="center",
+            fontsize=12.2,
+            color="#19202c",
+        )
+        ax.plot([0.03, 0.97], [0.505, 0.505], color="#dce6f2", lw=1.1)
+
+        ax.text(
+            0.03,
+            0.445,
+            "2. Расход топлива 3-й ст. «Блок Е» (Циолковский):",
+            ha="left",
+            va="center",
+            fontsize=10.4,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.text(
+            0.50,
+            0.335,
+            rf"$\Delta m_3 = m_{{03}} \left[ 1 - \exp\left(-\frac{{\Delta v_{{\mathrm{{TLI}}}}}}{{I_{{\mathrm{{sp}},3}}\,g_0}}\right) \right] = {dm3_s}\ \mathrm{{кг}}$",
+            ha="center",
+            va="center",
+            fontsize=12.0,
+            color="#19202c",
+        )
+        ax.plot([0.03, 0.97], [0.245, 0.245], color="#dce6f2", lw=1.1)
+
+        ax.text(
+            0.03,
+            0.185,
+            "3. Вход в СОИ Муны и скорость соударения:",
+            ha="left",
+            va="center",
+            fontsize=10.4,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.text(
+            0.50,
+            0.075,
+            rf"$v_{{\mathrm{{уд}}}} = \sqrt{{v_\infty^2 + \frac{{2\mu_{{\mathrm{{Муна}}}}}}{{R_{{\mathrm{{Муна}}}}}}}} = {v_imp_s}\ \mathrm{{м/с}} \ \ (v_\infty = {v_inf_s}\ \mathrm{{м/с}})$",
+            ha="center",
+            va="center",
+            fontsize=11.6,
+            color="#19202c",
+        )
+
+        plt.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.02)
+        fig.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.06, facecolor="white")
+        plt.close(fig)
+    logger.info("Saved Slide 7 ballistics formulas card to %s", out_path)
+    return out_path
 
 
 def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.Path:
@@ -358,10 +525,10 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         4.6,
         headers=["Параметр системы", "Земля – Луна", "Кербин – Муна"],
         rows=[
-            ["Радиус планеты", "6 371 км", "600 км (~1:10.6)"],
-            ["Гравит. параметр μ", "3.986·10¹⁴ м³/с²", "3.532·10¹² м³/с²"],
-            ["Первая косм. скорость", "7 910 м/с", "2 296 м/с (~1:3.4)"],
-            ["Вторая косм. скорость", "11 186 м/с", "3 431 м/с (~1:3.3)"],
+            ["Радиус планеты", "6 371 км", "600 км (~1:10,6)"],
+            ["Гравит. параметр μ", "3,986·10¹⁴ м³/с²", "3,532·10¹² м³/с²"],
+            ["Первая косм. скорость", "7 910 м/с", "2 296 м/с (~1:3,4)"],
+            ["Вторая косм. скорость", "11 186 м/с", "3 431 м/с (~1:3,3)"],
             ["Орбита спутника", "384 400 км", "12 000 км"],
             ["Радиус спутника", "1 737 км", "200 км"],
             ["Скорость удара АМС", "3 300 м/с", f"{bal['v_impact_mun_ms']:.0f} м/с (расчёт)"],
@@ -380,13 +547,13 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         1.3,
         7.65,
         3.9,
-        headers=["Ступень / узел", "Двигатель", "Масса (т)", "Тяга ур.м/вак (кН)", "Isp (с)", "Δv (м/с)"],
+        headers=["Ступень / узел", "Двигатель", "Масса (т)", "Тяга ур.м/вак (кН)", "I_{sp} (с)", "Δv (м/с)"],
         rows=[
-            ["1-я ст. (Старт)", "RE-I5 Skipper", f"{s1_s['wet_mass_kg']/1000:.2f} (сух. {s1_s['dry_mass_kg']/1000:.2f})", "568.8 / 650.0", "280 / 320", f"{s1_s['dv_vac_ms']:.0f}"],
-            ["2-я ст. (Марш.)", "RE-L10 Poodle", f"{s2_s['wet_mass_kg']/1000:.2f} (сух. {s2_s['dry_mass_kg']/1000:.2f})", "64.3 / 250.0", "90 / 350", f"{s2_s['dv_vac_ms']:.0f}"],
-            ["3-я ст. («Блок Е»)", "LV-909 Terrier", f"{s3_s['wet_mass_kg']/1000:.2f} (сух. {s3_s['dry_mass_kg']/1000:.2f})", "14.8 / 60.0", "85 / 345", f"{s3_s['dv_vac_ms']:.0f}"],
-            ["АМС «Луна-2»", "ПС-1 + Hex + RW", f"{specs['payload']['mass_kg']/1000:.2f}", "—", "—", "—"],
-            ["ИТОГО ракета", "3 ступени (осев.)", f"{specs['launch_mass_kg']/1000:.2f} т", f"TWR₀ = {specs['launch_twr_sl']:.2f}", "H = 15.7 м", f"{specs['total_dv_vac_ms']:.0f}"],
+            ["1-я ст. (Старт)", "RE-I5 Skipper", f"{fmt_ru(s1_s['wet_mass_kg']/1000, 2)} (сух. {fmt_ru(s1_s['dry_mass_kg']/1000, 2)})", "568,8 / 650,0", "280 / 320", f"{s1_s['dv_vac_ms']:.0f}"],
+            ["2-я ст. (Марш.)", "RE-L10 Poodle", f"{fmt_ru(s2_s['wet_mass_kg']/1000, 2)} (сух. {fmt_ru(s2_s['dry_mass_kg']/1000, 2)})", "64,3 / 250,0", "90 / 350", f"{s2_s['dv_vac_ms']:.0f}"],
+            ["3-я ст. («Блок Е»)", "LV-909 Terrier", f"{fmt_ru(s3_s['wet_mass_kg']/1000, 2)} (сух. {fmt_ru(s3_s['dry_mass_kg']/1000, 2)})", "14,8 / 60,0", "85 / 345", f"{s3_s['dv_vac_ms']:.0f}"],
+            ["АМС «Луна-2»", "ПС-1 + Hex + RW", f"{fmt_ru(specs['payload']['mass_kg']/1000, 2)}", "—", "—", "—"],
+            ["ИТОГО ракета", "3 ступени (осев.)", f"{fmt_ru(specs['launch_mass_kg']/1000, 2)} т", f"TWR_{{0}} = {fmt_ru(specs['launch_twr_sl'], 2)}", "H = 15,7 м", f"{specs['total_dv_vac_ms']:.0f}"],
         ],
         col_widths=[1.7, 1.5, 1.45, 1.35, 0.9, 0.75],
         font_size=11.0,
@@ -398,7 +565,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         7.65,
         1.65,
         [
-            ("Осесимметричная компоновка (D = 2.5 м): ", f"точное миделево сечение S = πD²/4 = {specs['cross_section_m2']:.3f} м² без паразитного бокового сопротивления."),
+            ("Осесимметричная компоновка (D = 2,5 м): ", f"точное миделево сечение S = πD^{{2}}/4 = {fmt_ru(specs['cross_section_m2'], 3)} м^{{2}} без паразитного бокового сопротивления."),
             ("Аутентичный зонд: ", "сферический корпус ПС-1 (Stayputnik) + гиродин + АКБ Z-1k — аналог сферического вымпела «Луны-2» массой 300 кг."),
         ],
         font_size=12.5,
@@ -408,22 +575,27 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     # ---------- SLIDE 5: PHYSICAL MODEL ----------
     s5 = prs.slides.add_slide(blank)
     add_header_footer(s5, "Физическая модель активного участка выведения", 5)
+    s5_box = s5.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(5.98), Inches(4.06))
+    s5_box.adjustments[0] = 0.03
+    s5_box.fill.solid()
+    s5_box.fill.fore_color.rgb = WHITE
+    s5_box.line.color.rgb = ACCENT
+    s5_box.line.width = Pt(1.5)
+    s5_img = render_slide5_formulas(plots / "slide5_physics_formulas.png", logger)
+    add_pic_fit(s5, s5_img, 0.62, 1.28, 5.70, 3.86)
     add_bullets(
         s5,
-        0.55,
-        1.25,
-        5.9,
-        5.6,
+        0.50,
+        5.32,
+        5.96,
+        1.60,
         [
-            ("Уравнение Мещерского: ", "ракета — тело переменной массы в центральном поле тяготения сферического вращающегося Кербина (ω_K = 2π / 21549.4 с)."),
-            ("Высотная тяга ЖРД: ", "F_тяг(h) = F_вак − (F_вак − F_ур.м)·p(h)/p₀ — следует из импульсной формулы сопла при падении внешнего давления p(h)."),
-            ("Кусочный закон массы: ", "ṁ_i = F_вак,i / (I_sp,вак,i · g₀); в момент t₁ = 77.25 с — точный сброс сухой массы 1-й ступени (−5.16 т) и пауза разделения 0.5 с."),
-            ("Стандартная атмосфера (0–70 км): ", "кусочно-линейный профиль T(h) (ГОСТ 4401-81 в масштабе 0.8), уравнение гидростатики dp/dh = −ρg и закон Менделеева–Клапейрона."),
-            ("Аэродинамика: ", "F_аэро = ½ C_d(M)·ρ(h)·S·v² с учётом трансзвукового волнового кризиса около числа Маха M ≈ 1.05."),
+            ("Вращение и ступенчатость: ", "учтено суточное вращение Кербина (ω_{K} = 2π / 21 549,4 с) и сброс сухой массы 1-й ступени (−5,16 т при t_{1} = 77,25 с, пауза 0,5 с)."),
+            ("Атмосфера ГОСТ 4401-81: ", "многослойный профиль T(h) в масштабе 0,8 до 70 км вместо грубой изотермической экспоненты."),
         ],
-        font_size=13.2,
+        font_size=12.2,
     )
-    add_pic_fit(s5, plots / "fig0_forces_diagram.png", 6.55, 1.25, 6.25, 5.5)
+    add_pic_fit(s5, plots / "fig0_forces_diagram.png", 6.55, 1.20, 6.25, 5.55)
 
     # ---------- SLIDE 6: MATHEMATICAL MODEL ----------
     s6 = prs.slides.add_slide(blank)
@@ -456,20 +628,25 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     # ---------- SLIDE 7: MUN TRANSFER BALLISTICS ----------
     s7 = prs.slides.add_slide(blank)
     add_header_footer(s7, "Баллистический расчёт перелёта к Муне и скорости соударения", 7)
+    s7_box = s7.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(6.18), Inches(4.26))
+    s7_box.adjustments[0] = 0.03
+    s7_box.fill.solid()
+    s7_box.fill.fore_color.rgb = WHITE
+    s7_box.line.color.rgb = ACCENT
+    s7_box.line.width = Pt(1.5)
+    s7_img = render_slide7_formulas(plots / "slide7_ballistics_formulas.png", bal, logger)
+    add_pic_fit(s7, s7_img, 0.62, 1.28, 5.90, 4.06)
     add_bullets(
         s7,
-        0.55,
-        1.25,
-        6.15,
-        5.5,
+        0.50,
+        5.50,
+        6.16,
+        1.45,
         [
-            ("Опорная орбита (h = 85 км): ", f"v_орб = √(μ_K / r₁) = {bal['v_parking_ms']:.1f} м/с."),
-            ("Интеграл энергии (vis-viva): ", f"v_TLI = √[μ_K(2/r₁ − 1/a_пер)] = {bal['v_tli_periapsis_ms']:.1f} м/с, импульс отлёта Δv_TLI = {bal['dv_tli_ms']:.1f} м/с."),
-            ("Расход топлива 3-й ст. «Блок Е» (Циолковский): ", f"Δm₃ = m₀₃·(1 − exp(−Δv_TLI / (I_sp·g₀))) = {bal['stage3_fuel_tli_kg']:.1f} кг (из 2000 кг в баке FL-T400)."),
-            ("Фазовое окно старта: ", f"угол упреждения Муны φ = {bal['phase_lead_deg']:.1f}°, время перелёта ≈ {bal['t_to_impact_est_hours']:.2f} ч ({bal['t_to_impact_est_s']:.0f} с)."),
-            ("Вход в сферу действия Муны (R_СОИ = 2430 км): ", f"гиперболический избыток v_∞ = {bal['v_inf_mun_ms']:.1f} м/с; скорость удара о поверхность v_уд = √(v_∞² + 2μ_М/R_М) = {bal['v_impact_mun_ms']:.1f} м/с."),
+            ("Запас топлива «Блок Е»: ", f"потребные {fmt_ru(bal['stage3_fuel_tli_kg'], 1)} кг из 2000 кг в баке FL-T400 дают почти трёхкратный резерв на коррекцию."),
+            ("Фазовое окно и СОИ: ", f"упреждение Муны φ = {fmt_ru(bal['phase_lead_deg'], 1)}°, расчётный перелёт ≈ {fmt_ru(bal['t_to_impact_est_hours'], 2)} ч ({bal['t_to_impact_est_s']:.0f} с), R_{{СОИ}} = 2430 км."),
         ],
-        font_size=13.5,
+        font_size=12.2,
     )
     add_pic_fit(s7, plots / "fig7_mun_transfer_orbit.png", 6.8, 1.15, 6.0, 5.7)
 
@@ -485,7 +662,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         3.2,
         headers=["Шаг Δt, с", "Ошибка Эйлера (м)", "Ошибка RK4 (м)"],
         rows=[
-            [f"{dt:.2f}".replace(".", ","), f"{eh:.3f}".replace(".", ","), f"{rh:.3e}".replace(".", ",")]
+            [fmt_ru(dt, 2), fmt_ru(eh, 3), fmt_sci_ru(rh, 3)]
             for dt, eh, rh in zip(conv["dts"], conv["euler_err_h_m"], conv["rk4_err_h_m"])
         ],
         col_widths=[1.25, 1.9, 1.9],
@@ -499,7 +676,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         2.25,
         [
             ("Верификация кода (п. 5 Тимохина): ", "сравнение на сгущающихся сетках с эталоном SciPy RK45 (rtol = 10⁻¹¹)."),
-            ("Точность и полка: ", "RK4 при Δt = 0,05 с даёт 3,04·10⁻³ м (~3 мм) — почти в 10⁴ раз (≈8,6·10³) точнее Эйлера (26,1 м); плато на 0,01 с вызвано изломами C_d(M) и слоёв атмосферы."),
+            ("Точность и полка: ", "RK4 при Δt = 0,05 с даёт 3,04·10⁻³ м (~3 мм) — почти в 10⁴ раз (≈8,6·10³) точнее Эйлера (26,1 м); плато на 0,01 с вызвано изломами C_{d}(M) и слоёв атмосферы."),
         ],
         font_size=12.0,
     )
@@ -536,8 +713,8 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         12.2,
         1.25,
         [
-            ("Точная ступенька массы: ", f"в отличие от упрощённых линейных моделей, наша модель точно воспроизводит сброс 1-й ступени (−5.16 т) и смену расхода ṁ₁→ṁ₂ (погрешность по массе {asc['mass_kg']['rel_end_err_pct']:.2f}%)."),
-            ("Совпадение по высоте и тяге: ", f"высотный рост тяги ЖРД RE-I5 (568.8→650 кН) и переход на RE-L10 (250 кН) совпадают с KSP; погрешность высоты на MECO — {asc['altitude_m']['rel_end_err_pct']:.2f}%."),
+            ("Точная ступенька массы: ", f"в отличие от упрощённых линейных моделей, наша модель точно воспроизводит сброс 1-й ступени (−5,16 т) и смену расхода ṁ₁→ṁ₂ (погрешность по массе {fmt_ru(asc['mass_kg']['rel_end_err_pct'])}%)."),
+            ("Совпадение по высоте и тяге: ", f"высотный рост тяги ЖРД RE-I5 (568,8→650 кН) и переход на RE-L10 (250 кН) совпадают с KSP; погрешность высоты на MECO — {fmt_ru(asc['altitude_m']['rel_end_err_pct'])}%."),
         ],
         font_size=12.8,
     )
@@ -598,11 +775,11 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         12.0,
         5.5,
         [
-            ("1. Аэродинамика Drag Cubes в KSP и трансзвуковой кризис (Max-Q): ", "KSP рассчитывает сопротивление поэлементно (14 деталей со своими Drag Cubes), включая волновой скачок C_d при M ≈ 0,8–1,2 и поперечную силу при ненулевом угле атаки α ≠ 0. Наша осевая модель использует единую кривую C_d(M) и α ≈ 0."),
+            ("1. Аэродинамика Drag Cubes в KSP и трансзвуковой кризис (Max-Q): ", "KSP рассчитывает сопротивление поэлементно (14 деталей со своими Drag Cubes), включая волновой скачок C_{d} при M ≈ 0,8–1,2 и поперечную силу при ненулевом угле атаки α ≠ 0. Наша осевая модель использует единую кривую C_{d}(M) и α ≈ 0."),
             ("2. Инерционность контура управления (ПИД автопилота и УВТ): ", "в модели тангаж θ(h) задаётся мгновенно, а в KSP ракета — протяжённое твёрдое тело с моментом инерции, поворачиваемое отклонением сопла (гимбал 2°) и гиродином с запаздыванием 1–2°."),
             ("3. Импульс отделителя и конечная задержка запуска 2-й ступени: ", "при срабатывании пироболтов TD-25 (ejectionForce) 2-я ступень получает небольшой дополнительный импульс, а выход двигателя Poodle на 100% тяги занимает несколько физических тиков."),
             ("4. Локальные температурные вариации атмосферы Кербина: ", "плотность воздуха в KSP зависит от времени суток на космодроме KSC (T₀ = 312,9 К вместо стандартных 288,15 К), что меняет профиль ρ(h) в нижних и средних слоях атмосферы."),
-            ("5. Отличие баллистики 1-го полувитка от перехвата на 2-м витке (СОИ): ", "в KSP импульс TLI (854,0 м/с) был выполнен без многодневного ожидания на опорной орбите, поэтому аппарат вошёл в СОИ Муны на 2-м витке (22,38 ч) с v_∞ = 276,4 м/с и столкнулся через 23,78 ч."),
+            ("5. Отличие баллистики 1-го полувитка от перехвата на 2-м витке (СОИ): ", "в KSP импульс TLI (854,0 м/с) был выполнен без многодневного ожидания на опорной орбите, поэтому аппарат вошёл в СОИ Муны на 2-м витке (22,38 ч) с v_{∞} = 276,4 м/с и столкнулся через 23,78 ч."),
         ],
         font_size=13.8,
     )
@@ -619,7 +796,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         [
             ("Построена и верифицирована физико-математическая модель: ", "учтены переменная ступенчатая масса, высотная характеристика тяги ЖРД, стандартная атмосфера Кербина 0–70 км, кривизна и вращение планеты; подтверждён 4-й порядок сходимости метода RK4."),
             ("Реализован полностью автоматизированный полёт в KSP (Python + kRPC): ", "3-ступенчатая РН «Восток-Л» вывела сферическую АМС «Луна-2» на опорную орбиту ~85 км, выполнила импульс TLI на 3-й ступени «Блок Е» и осуществила прямое попадание в поверхность Муны."),
-            ("Достигнута высокая сходимость расчёта и эксперимента: ", f"погрешность по высоте ({asc['altitude_m']['rel_end_err_pct']:.2f}%), скорости ({asc['surface_speed_ms']['rel_end_err_pct']:.2f}%), массе ({asc['mass_kg']['rel_end_err_pct']:.2f}%) и импульсу TLI ({ksp_m.get('dv_tli_rel_err_pct', 0.0):.2f}%) полностью объяснена физическими факторами."),
+            ("Достигнута высокая сходимость расчёта и эксперимента: ", f"погрешность по высоте ({fmt_ru(asc['altitude_m']['rel_end_err_pct'])}%), скорости ({fmt_ru(asc['surface_speed_ms']['rel_end_err_pct'])}%), массе ({fmt_ru(asc['mass_kg']['rel_end_err_pct'])}%) и импульсу TLI ({fmt_ru(ksp_m.get('dv_tli_rel_err_pct', 0.0))}%) полностью объяснена физическими факторами."),
             ("Выполнено сопоставление 3 моделей: ", "показана физическая аналогия миссии «Луна-2» (1959) с учётом масштабных коэффициентов системы Земля–Луна ↔ Кербин–Муна."),
         ],
         font_size=14.2,
@@ -665,13 +842,13 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         rows=[
             [
                 "Верификация RK4",
-                "В тексте отчёта и слайде 8 стояло «< 10⁻⁴ м, точнее в 10⁵ раз», хотя таблица 2,1 дала 3,037·10⁻³ м на Δt = 0,05 с.",
-                "Уточнили до ~3,04 мм (в ≈8,6·10³ раз точнее Эйлера); полку на 0,01 с объяснили изломами C_d(M) и атмосферы (adc6684).",
+                "В тексте отчёта и слайде 8 стояло «< 10⁻⁴ м, точнее в 10⁵ раз», хотя таблица 2.1 дала 3,037·10⁻³ м на Δt = 0,05 с.",
+                "Уточнили до ~3,04 мм (в ≈8,6·10³ раз точнее Эйлера); полку на 0,01 с объяснили изломами C_{d}(M) и атмосферы (adc6684).",
             ],
             [
                 "Перелёт к Муне",
                 "Противоречивая заглушка «в пределах СОИ» и «сокращает время перелёта» при фактических 23,78 ч vs 6,45 ч.",
-                "По telemetry_transfer.csv выявлен перехват СОИ на 1,5 витке (22,38 + 1,40 ч) и сходимость < 0,7 % при v_∞ = 276,4 м/с (adc6684).",
+                "По telemetry_transfer.csv выявлен перехват СОИ на 1,5 витке (22,38 + 1,40 ч) и сходимость < 0,7 % при v_{∞} = 276,4 м/с (adc6684).",
             ],
             [
                 "Атмосфера и лог",
