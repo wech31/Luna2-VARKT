@@ -1,4 +1,4 @@
-"""Generator for the 3-stage Vostok-L / Luna-2 rocket (.craft) and exact specs JSON."""
+"""Генератор файла ракеты «Восток-Л» / «Луна-2» (.craft) и JSON со всеми характеристиками."""
 
 import datetime
 import json
@@ -40,7 +40,7 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 
 
 def parse_part_cfg(cfg_path: pathlib.Path, logger: logging.Logger) -> dict:
-    """Parse key physical and attachment fields from a KSP part .cfg file."""
+    """Читает физические параметры и узлы крепления детали из .cfg файла KSP."""
     txt = cfg_path.read_text(encoding="utf-8", errors="replace")
     name_m = re.search(r"(?m)^\s*name\s*=\s*(\S+)", txt)
     mass_m = re.search(r"(?m)^\s*mass\s*=\s*([0-9.\-]+)", txt)
@@ -52,8 +52,7 @@ def parse_part_cfg(cfg_path: pathlib.Path, logger: logging.Logger) -> dict:
 
     rescale = float(rescale_m.group(1)) if rescale_m else 1.25
     scale = float(scale_m.group(1)) if scale_m else 1.0
-    # In KSP, node_stack coordinates are scaled by rescaleFactor (default 1.25 if omitted,
-    # explicitly 1.0 for all modern Squad parts we use).
+    # В KSP координаты node_stack домножаются на rescaleFactor (по умолчанию 1.25, но 1.0 для современных деталей)
 
     def parse_node_y(match: re.Match | None) -> float | None:
         if not match:
@@ -199,25 +198,22 @@ def format_part_block(p: dict) -> str:
 def build_vostok_luna2(
     parts_db: dict[str, dict], logger: logging.Logger
 ) -> tuple[str, dict]:
-    """Assemble the 3-stage axial Vostok-L / Luna-2 craft and compute exact specs."""
-    # Tree rooted at probeCoreHex_v2 (index 0):
-    # - Above root: probeCoreSphere_v2 (Stayputnik spherical Soviet Luna-2 probe)
-    # - Below root (linear axial chain downward):
-    #   advSasModule -> batteryBank -> Decoupler_1 (Stage 0) ->
-    #   fuelTank (FL-T400, Stage 3 Block E) -> liquidEngine3_v2 (Terrier, Stage 1) ->
-    #   Decoupler_1 (Stage 1) -> largeAdapter (1.25m->2.5m) ->
-    #   Rockomax16_BW (X200-16, Stage 2) -> liquidEngine2-2_v2 (Poodle, Stage 2) ->
-    #   Decoupler_2 (Stage 2) ->
-    #   Rockomax32_BW (X200-32, Stage 1) -> engineLargeSkipper_v2 (Skipper, Stage 3)
+    """Собирает 3-ступенчатую ракету «Восток-Л / Луна-2» и считает точные характеристики ступеней."""
+    # Цепочка деталей сверху вниз от корня probeCoreHex_v2 (индекс 0):
+    # - Сверху: probeCoreSphere_v2 (сферический зонд «Луна-2»)
+    # - Снизу: advSasModule -> batteryBank -> отделитель (ступень 0) ->
+    #   бак FL-T400 (3-я ст. «Блок Е») -> LV-909 Terrier -> отделитель -> переходник ->
+    #   бак X200-16 (2-я ст.) -> RE-L10 Poodle -> отделитель ->
+    #   бак X200-32 (1-я ст.) -> RE-I5 Skipper
     #
-    # Note on KSP staging numbers (istg):
-    # Stage 3 fires 1st: Skipper (Stage 1 booster ignition)
-    # Stage 2 fires 2nd: Decoupler_2 + Poodle (Stage 1 sep + Stage 2 ignition)
-    # Stage 1 fires 3rd: lower Decoupler_1 + Terrier (Stage 2 sep + Stage 3 Block E ignition)
-    # Stage 0 fires 4th: upper Decoupler_1 (Luna-2 probe separation from Block E)
+    # Порядок срабатывания ступеней в KSP (istg):
+    #   3 — старт 1-й ступени (Skipper)
+    #   2 — сброс 1-й ступени и запуск 2-й (Poodle)
+    #   1 — сброс 2-й ступени и запуск 3-й («Блок Е», Terrier)
+    #   0 — отделение сферической АМС «Луна-2»
 
     spec_list = [
-        # (key, cfg_name, parent_key, attach_side_on_parent, istg, dstg, sidx, sqor, sepI, logical_stage)
+        # (ключ, имя детали, родитель, сторона, istg, dstg, sidx, sqor, sepI, ступень)
         ("root_hex", "probeCoreHex_v2", None, None, -1, 0, -1, -1, -1, "payload"),
         ("luna_sphere", "probeCoreSphere_v2", "root_hex", "top", -1, 0, -1, -1, -1, "payload"),
         ("payload_rw", "advSasModule", "root_hex", "bottom", -1, 0, -1, -1, -1, "payload"),
@@ -250,12 +246,12 @@ def build_vostok_luna2(
             parent = nodes[parent_key]
             p_cfg = parts_db[parent["cfg_name"]]
             if side == "top":
-                # Child's bottom connects to parent's top
+                # Низ дочерней детали крепится к верху родительской
                 dy = p_cfg["top_y"] - pinfo["bot_y"]
                 pos_y = parent["pos_y"] + dy
                 att_pos0_y = dy
             else:
-                # Child's top connects to parent's bottom
+                # Верх дочерней детали крепится к низу родительской
                 dy = p_cfg["bot_y"] - pinfo["top_y"]
                 pos_y = parent["pos_y"] + dy
                 att_pos0_y = dy
@@ -290,7 +286,7 @@ def build_vostok_luna2(
                 parent["attN"].append(f"bottom,{uid}_0|{p_cfg['bot_y']:.7f}|0")
                 node["attN"].append(f"top,{parent['uid']}_0|{pinfo['top_y']:.7f}|0")
 
-    # Compute overall rocket height and exact masses per stage
+    # Считаем общую высоту ракеты и массы по ступеням
     min_y = min(
         n["pos_y"] + (parts_db[n["cfg_name"]]["bot_y"] or 0.0) for n in nodes.values()
     )
@@ -316,7 +312,7 @@ def build_vostok_luna2(
     part_blocks = [format_part_block(nodes[s[0]]) for s in spec_list]
     craft_text = header + "\n" + "\n".join(part_blocks) + "\n"
 
-    # Compute exact mass budget from .cfg files
+    # Считаем точный бюджет масс и Δv по данным .cfg файлов KSP
     stage_masses = {
         "payload": {"dry_kg": 0.0, "fuel_kg": 0.0, "parts": []},
         "stage3": {"dry_kg": 0.0, "fuel_kg": 0.0, "parts": []},

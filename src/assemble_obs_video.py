@@ -1,4 +1,4 @@
-"""Assemble a smooth 30 fps final video report from an OBS Studio capture plus project plots."""
+"""Сборка плавного видеоотчёта 30 fps из записи OBS Studio и итоговых графиков."""
 
 import argparse
 import datetime
@@ -50,7 +50,7 @@ def build_slides_clip(
     out_outro: pathlib.Path,
     logger: logging.Logger,
 ) -> None:
-    """Render intro title card and closing model comparison slides at exact 1280x720@30fps."""
+    """Рисует заставку и финальный слайд сравнения моделей в 1280x720@30fps."""
     specs = json.loads((project_dir / "data" / "rocket_specs.json").read_text(encoding="utf-8"))
     metrics = json.loads((project_dir / "data" / "comparison_metrics.json").read_text(encoding="utf-8"))
     asc = metrics["ascent_comparison"]
@@ -151,7 +151,7 @@ def assemble_video(
 
         build_slides_clip(project_dir, intro_mp4, outro_mp4, logger)
 
-        # Normalize & speed up OBS capture cleanly at 1280x720@30fps (video-only for clean concat)
+        # Приводим запись OBS к 1280x720@30fps и ускоряем (без звука, для склейки)
         vf = (
             f"setpts=PTS/{speed:.4f},"
             f"scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=decrease,"

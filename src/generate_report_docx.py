@@ -1,4 +1,4 @@
-"""Generate the full GOST 7.32-2017 compliant .docx report for VARKT Luna-2 project."""
+"""Генератор отчёта по ГОСТ 7.32-2017 (DOCX + PDF) для проекта «Луна-2»."""
 
 import datetime
 import json
@@ -32,12 +32,12 @@ _MATH_SUB_RE = re.compile(
 
 
 def fmt_ru(val: float, digits: int = 2) -> str:
-    """Format floating-point numbers with GOST decimal comma."""
+    """Форматирует число с десятичной запятой по ГОСТ."""
     return f"{val:.{digits}f}".replace(".", ",")
 
 
 def fmt_sci_ru(val: float, digits: int = 3) -> str:
-    """Format scientific notation with GOST decimal comma and readable ×10^n exponent."""
+    """Форматирует число в экспоненциальной записи (вида 3,037 · 10⁻³)."""
     s = f"{val:.{digits}e}"
     mant, exp = s.split("e")
     exp_str = str(int(exp)).translate(_SUP_MAP)
@@ -180,7 +180,7 @@ def configure_gost_document() -> Document:
     _ensure_toc_style(doc, "TOC 1", bold=True, left_indent_cm=0.0)
     _ensure_toc_style(doc, "TOC 2", bold=False, left_indent_cm=0.75)
 
-    # Tell Word to prompt/update fields automatically on open
+    # Просим Word обновлять поля оглавления при открытии файла
     settings_el = doc.settings.element
     if settings_el.find(qn("w:updateFields")) is None:
         upd = OxmlElement("w:updateFields")
@@ -221,7 +221,7 @@ def add_rich_runs_docx(
     bold: bool = False,
     italic: bool = False,
 ) -> None:
-    """Render prose/table text, converting math X_sub tokens to real Word subscripts while preserving file paths."""
+    """Разбивает текст на обычные и подстрочные фрагменты, не трогая имена файлов."""
     pos = 0
     for pm in _PROTECTED_RE.finditer(text):
         if pm.start() > pos:
@@ -263,7 +263,7 @@ def _emit_math_sub_segment(
         _append_styled_run(p, seg[cur:], font_name, font_size_pt, bold=bold, italic=italic)
 
 
-# -------------------- Native Word OMML Equation Builders --------------------
+# -------------------- Конструкторы формул Word (OMML) --------------------
 
 def _m_el(tag: str):
     return OxmlElement(f"m:{tag}")
@@ -277,7 +277,7 @@ def _m_container(tag: str, children: list):
 
 
 def m_r(text: str, normal: bool = False, sz_half_pt: int = 28):
-    """Build an <m:r> math run in Cambria Math with strict OOXML child order (<m:rPr> -> <w:rPr> -> <m:t>)."""
+    """Создаёт узел <m:r> (Cambria Math) со строгим порядком тегов: <m:rPr> -> <w:rPr> -> <m:t>."""
     r = _m_el("r")
     if normal:
         r_pr = _m_el("rPr")
@@ -407,7 +407,7 @@ def append_omath_line(p, elements: list) -> None:
 
 
 def add_toc_field(doc: Document) -> None:
-    """Insert a native Word TOC field populated with real page numbers via Word COM."""
+    """Вставляет автособираемое поле оглавления Word (TOC)."""
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.first_line_indent = Cm(0)
@@ -513,7 +513,7 @@ def add_formula(
     eq_num: str,
     where_lines: list[str] | None = None,
 ) -> None:
-    """GOST 7.32-2017 formula block: centered native Word OMML equation + right-aligned (X.Y) + 'где ...'."""
+    """Блок формулы по ГОСТ 7.32-2017: формула по центру, номер (X.Y) справа и блок 'где ...'."""
     tbl = doc.add_table(rows=1, cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     set_table_borders(tbl, border_val="none", color="FFFFFF", sz="0")
@@ -563,7 +563,7 @@ def add_gost_table(
     rows: list[list[str]],
     col_widths_cm: list[float] | None = None,
 ) -> None:
-    """GOST 7.32-2017 table: caption above left, grid borders, Times New Roman 12pt."""
+    """Таблица по ГОСТ 7.32-2017: подпись сверху слева, сетка границ, Times New Roman 12 пт."""
     pc = doc.add_paragraph()
     pc.alignment = WD_ALIGN_PARAGRAPH.LEFT
     pc.paragraph_format.first_line_indent = Cm(0)
@@ -1347,12 +1347,17 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         "Основные фрагменты исходного кода математической модели (метод Эйлера) и автопилота kRPC приведены ниже.",
     )
     math_src = (project_dir / "src" / "math_model_luna2.py").read_text(encoding="utf-8").splitlines()
-    ode_excerpt = "\n".join(math_src[75:156])
+    # Выделяем функцию simulate_ascent целиком для Листинга А.1
+    start_m = next((i for i, ln in enumerate(math_src) if ln.startswith("def simulate_ascent")), 75)
+    end_m = next((i for i in range(start_m + 1, len(math_src)) if math_src[i].startswith("def ")), start_m + 85)
+    ode_excerpt = "\n".join(math_src[start_m:end_m]).strip()
     add_code_block(doc, "Листинг А.1 — Расчёт выведения методом Эйлера (src/math_model_luna2.py)", ode_excerpt)
 
     ap_src = (project_dir / "src" / "autopilot_luna2.py").read_text(encoding="utf-8").splitlines()
-    ap_excerpt = "\n".join(ap_src[48:115])
-    add_code_block(doc, "Листинг А.2 — Закон гравитационного разворота и поиск окна TLI (src/autopilot_luna2.py)", ap_excerpt)
+    start_a = next((i for i, ln in enumerate(ap_src) if ln.startswith("def compute_target_pitch")), 54)
+    end_a = next((i for i in range(start_a + 1, len(ap_src)) if ap_src[i].startswith("def find_midcourse")), start_a + 75)
+    ap_excerpt = "\n".join(ap_src[start_a:end_a]).strip()
+    add_code_block(doc, "Листинг А.2 — Закон наклона ракеты и поиск окна перелёта к Муне (src/autopilot_luna2.py)", ap_excerpt)
 
     # ==================== APPENDIX B ====================
     add_structural_heading(doc, "ПРИЛОЖЕНИЕ Б — Протокол использования инструментов ИИ и инженерной верификации", page_break=True)

@@ -1,12 +1,12 @@
-"""Simplified 1st-year physical-mathematical model of the Luna-2 mission (Euler method).
+"""Упрощённая физмодель миссии «Луна-2» для 1-го курса (метод Эйлера).
 
-Includes:
-- Barometric atmosphere model of Kerbin (0-70 km, scale height H = 5600 m)
-- Altitude-dependent liquid rocket engine thrust F(h) and piecewise stage mass m(t)
-- 2D Newton's 2nd law equations solved by explicit Euler method (dt = 0.05 s)
-- Euler step-size & execution-time study (ms)
-- Basic orbital energy & Tsiolkovsky Mun transfer calculations
-- 300-DPI figures for the GOST report and presentation
+Что внутри:
+- барометрическая атмосфера Кербина (0-70 км, шкала высот H = 5600 м);
+- зависимость тяги ЖРД от высоты и ступенчатый сброс массы m(t);
+- расчёт траектории выведения по 2-му закону Ньютона методом Эйлера (dt = 0,05 с);
+- замер времени работы программы (мс) и подбор шага;
+- баллистический расчёт перелёта к Муне и скорости удара;
+- построение графиков (300 DPI) для отчёта и презентации.
 """
 
 import datetime
@@ -26,7 +26,7 @@ import pandas as pd
 
 LOGGER_NAME = "math_model_luna2"
 
-# Kerbin & Mun physical constants
+# Физические константы Кербина и Муны (из игры KSP)
 R_KERBIN = 600_000.0
 MU_KERBIN = 3.5316e12
 R_MUN = 200_000.0
@@ -66,7 +66,7 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 
 
 def target_pitch_rad(h: float, gt_cfg: dict) -> float:
-    """Programmed pitch angle theta(h) from vertical (90 deg) to horizontal (0 deg)."""
+    """Программный угол наклона (тангаж) от 90° на старте до 0° в горизонте."""
     h_start = float(gt_cfg["turn_start_altitude_m"])
     h_end = float(gt_cfg["turn_end_altitude_m"])
     gamma = float(gt_cfg["turn_exponent"])
@@ -85,7 +85,7 @@ def simulate_ascent(
     t_end: float = 98.58,
     dt: float = 0.05,
 ) -> dict:
-    """Simulate 2-stage rocket ascent using Newton's 2nd law and Euler's method."""
+    """Считает активный участок выведения (2 ступени) методом Эйлера."""
     t_start_wall = time.perf_counter()
 
     m0 = float(specs["launch_mass_kg"])
@@ -106,6 +106,7 @@ def simulate_ascent(
         float(specs["stage2"]["engine"]["mdot_kg_s"]),
     )
 
+    # Начальные значения: высота h, дальность x, скорости vy/vx, масса m, время t
     h, x, vy, vx, m, t = h0, 0.0, 0.0, 0.0, m0, 0.0
     stage1_dropped = False
     t_list, h_list, x_list = [t], [h], [x]
@@ -114,33 +115,40 @@ def simulate_ascent(
 
     while t < t_end - 1e-12:
         step = min(dt, t_end - t)
+        # Выбираем, какая ступень сейчас работает
         if t < t1_burn:
             f_vac, f_sl, mdot = f1_vac, f1_sl, mdot1
         elif t < t1_burn + sep_delay:
+            # Пауза 0,5 с на разделение ступеней
             f_vac, f_sl, mdot = 0.0, 0.0, 0.0
         else:
             if not stage1_dropped:
+                # Сбрасываем сухую массу 1-й ступени (5160 кг)
                 m -= m_dry1
                 stage1_dropped = True
             f_vac, f_sl, mdot = f2_vac, f2_sl, mdot2
 
+        # Плотность и давление воздуха (выше 70 км вакуум)
         if h < H_ATM_MAX:
             ex = math.exp(-max(0.0, h) / H_SCALE_KERBIN)
             p_atm, rho = P0_KERBIN * ex, RHO0_KERBIN * ex
         else:
             p_atm, rho = 0.0, 0.0
 
+        # Силы: тяга с учётом высоты, сопротивление воздуха и гравитация
         f_thrust = f_vac - (f_vac - f_sl) * (p_atm / P0_KERBIN) if f_vac > 0.0 else 0.0
         v = math.hypot(vy, vx)
         f_drag = 0.5 * CD_CONST * rho * area_s * v * v
         theta = target_pitch_rad(h, gt_cfg)
         g_local = MU_KERBIN / ((R_KERBIN + max(0.0, h)) ** 2)
 
+        # Проекции ускорения по 2-му закону Ньютона
         dir_y = vy / v if v > 1e-4 else 0.0
         dir_x = vx / v if v > 1e-4 else 0.0
         ay = (f_thrust * math.sin(theta) - f_drag * dir_y) / m - g_local
         ax = (f_thrust * math.cos(theta) - f_drag * dir_x) / m
 
+        # Шаг метода Эйлера
         vy += ay * step
         vx += ax * step
         h += vy * step
@@ -177,7 +185,7 @@ def simulate_ascent(
 
 
 def verify_euler_step(specs: dict, h0: float, t_end: float, logger: logging.Logger) -> dict:
-    """Measure Euler accuracy and wall-clock runtime across step sizes dt."""
+    """Подбор шага метода Эйлера и замер времени работы программы (в мс)."""
     ref = simulate_ascent(specs, h0=h0, t_end=t_end, dt=0.001)
     h_ref = float(ref["h"][-1])
     v_ref = float(ref["v_surf"][-1])
@@ -217,7 +225,7 @@ def verify_euler_step(specs: dict, h0: float, t_end: float, logger: logging.Logg
 
 
 def compute_mun_ballistics(specs: dict, h_parking: float = 85_000.0) -> dict:
-    """Compute orbital speed, TLI delta-v, propellant (Tsiolkovsky), and Mun impact speed."""
+    """Считает орбитальную скорость, импульс перелёта, расход 3-й ступени и скорость удара."""
     r1 = R_KERBIN + h_parking
     r2 = R_MUN_ORBIT
     a_tr = 0.5 * (r1 + r2)
@@ -263,7 +271,7 @@ def compute_comparison_metrics(
     mission_summary: dict,
     conv: dict,
 ) -> dict:
-    """Compare simplified Euler model against KSP telemetry and 1959 historical Luna-2."""
+    """Сравнивает расчётную модель с телеметрией KSP и исторической миссией 1959 г."""
     tk = df_ksp["time_s"].values
     tm = model["t"]
     t_end = float(tk[-1])
@@ -336,26 +344,26 @@ def compute_comparison_metrics(
 
 
 def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
-    """Simple 2D forces diagram (y = altitude, x = range; thrust, drag, gravity)."""
+    """Рисует простую схему сил в осях (x, y) для отчёта и презентации."""
     fig, ax = plt.subplots(figsize=(7.2, 5.2), dpi=300)
     ax.set_xlim(-2.2, 3.8)
     ax.set_ylim(-1.6, 3.6)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Curved Kerbin surface at bottom
+    # Дуга поверхности Кербина снизу
     sx = np.linspace(-2.1, 3.5, 200)
     sy = -1.25 + 0.25 * np.cos(sx * 0.45)
     ax.plot(sx, sy, color="#1b4f8c", lw=2.5)
     ax.text(0.4, -1.35, "Поверхность Кербина ($R_K = 600$ км)", ha="center", fontsize=9.5, color="#1b4f8c", fontweight="bold")
 
-    # Coordinate axes x, y
+    # Оси координат x, y
     ax.annotate("", xy=(0.0, 3.2), xytext=(0.0, -0.7), arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
     ax.text(0.08, 3.12, "$y$ (высота $h$)", fontsize=9.5, color="#333333")
     ax.annotate("", xy=(2.7, 0.2), xytext=(-1.2, 0.2), arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
     ax.text(2.25, 0.02, "$x$ (дальность)", fontsize=9.5, color="#333333")
 
-    # Rocket body angled at 50 deg
+    # Корпус ракеты под углом 50 град
     th = math.radians(50.0)
     cx, cy = 0.0, 0.2
     ux, uy = math.cos(th), math.sin(th)
@@ -370,7 +378,7 @@ def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
     ax.add_patch(Polygon(body, closed=True, facecolor="#d6e4f5", edgecolor="#1f3b5c", lw=1.6, zorder=4))
     ax.plot(cx, cy, "o", color="#1f3b5c", ms=4.5, zorder=5)
 
-    # Forces: Thrust, Drag, Gravity, Velocity
+    # Векторы сил: тяга, сопротивление, тяжесть и скорость
     ax.add_patch(FancyArrowPatch((cx, cy), (cx + 1.85 * ux, cy + 1.85 * uy), arrowstyle="-|>", mutation_scale=15, lw=2.3, color="#d62728", zorder=6))
     ax.text(cx + 1.92 * ux, cy + 1.92 * uy, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=11, color="#d62728", fontweight="bold")
 
@@ -394,7 +402,7 @@ def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
 
 
 def draw_slide6_euler_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
-    """Clean 300-DPI card for Presentation Slide 6 showing 1st-year Euler equations."""
+    """Картинка 300 DPI с формулами метода Эйлера для 6-го слайда."""
     with plt.rc_context({"font.family": "DejaVu Sans", "mathtext.fontset": "dejavusans"}):
         fig, ax = plt.subplots(figsize=(10.5, 3.55), dpi=300)
         fig.patch.set_facecolor("white")
@@ -465,7 +473,7 @@ def generate_all_plots(
     tm = model["t"]
     t_max = max(float(tk[-1]), float(tm[-1])) * 1.03
 
-    # --- Fig 1: 6-panel overview ---
+    # --- Рис. 1: сводный график (6 панелей) ---
     fig, axes = plt.subplots(2, 3, figsize=(16, 9.5), dpi=300)
     ax = axes[0, 0]
     ax.plot(tk, df_ksp["altitude_m"] / 1000.0, color="#e6550d", lw=2.2, label="Эксперимент KSP")
@@ -520,7 +528,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig1_overview_6panel.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 2: Altitude ---
+    # --- Рис. 2: высота полёта ---
     fig, ax = plt.subplots(figsize=(9.5, 5.4), dpi=300)
     ax.plot(tk, df_ksp["altitude_m"] / 1000.0, color="#e6550d", lw=2.4, label="Телеметрия KSP")
     ax.plot(tm, model["h"] / 1000.0, color="#1f77b4", lw=2.2, ls="--", label="Мат. модель (Эйлер, Δt = 0,05 с)")
@@ -532,7 +540,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig2_altitude.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 3: Velocity components ---
+    # --- Рис. 3: скорость и её проекции ---
     fig, ax = plt.subplots(figsize=(9.5, 5.4), dpi=300)
     ax.plot(tk, df_ksp["surface_speed_ms"], color="#d62728", lw=2.2, label="Полная скорость $v$ (KSP)")
     ax.plot(tm, model["v_surf"], color="#1f77b4", lw=2.0, ls="--", label="Полная скорость $v$ (Модель)")
@@ -547,7 +555,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig3_velocity_components.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 4: Mass & Thrust (used on PPTX Slide 10) ---
+    # --- Рис. 4: масса и тяга (для слайда 10) ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=300)
     ax1.plot(tk, df_ksp["mass_kg"] / 1000.0, color="#e6550d", lw=2.2, label="KSP")
     ax1.plot(tm, model["m"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Модель (Эйлер)")
@@ -561,7 +569,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig4_mass_thrust.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 5: Atmosphere & Drag (used on PPTX Slide 11) ---
+    # --- Рис. 5: атмосфера и сопротивление (для слайда 11) ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=300)
     ax1.semilogy(df_ksp["altitude_m"] / 1000.0, np.maximum(df_ksp["air_density_kgm3"], 1e-6), color="#e6550d", lw=2.2, label="KSP")
     ax1.semilogy(model["h"] / 1000.0, np.maximum(model["rho"], 1e-6), color="#1f77b4", lw=2.0, ls="--", label="Модель $\\rho_0 e^{-h/H}$")
@@ -575,7 +583,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig5_drag_atmosphere.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 6: Trajectory & relative error (used on PPTX Slide 11) ---
+    # --- Рис. 6: траектория и относительная погрешность (для слайда 11) ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=300)
     ax1.plot(model["x"] / 1000.0, model["h"] / 1000.0, color="#1f77b4", lw=2.2, label="Модель (Эйлер)")
     ax1.set_title("Траектория выведения $h(x)$")
@@ -591,7 +599,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig6_trajectory_errors.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 7: Mun transfer orbit ---
+    # --- Рис. 7: схема перелёта к Муне ---
     fig, ax = plt.subplots(figsize=(7.2, 7.2), dpi=300)
     r1_km = ballistics["r_parking_m"] / 1000.0
     r2_km = R_MUN_ORBIT / 1000.0
@@ -614,7 +622,7 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig7_mun_transfer_orbit.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Fig 8: Euler step size & runtime verification ---
+    # --- Рис. 8: выбор шага Эйлера и время работы ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.6), dpi=300)
     dts = conv["dts"]
     ax1.loglog(dts, conv["err_h_pct"], "o-", color="#1f77b4", lw=2.2, ms=6, label="Отклонение по высоте, %")

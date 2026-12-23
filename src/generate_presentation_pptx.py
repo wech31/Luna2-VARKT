@@ -1,4 +1,4 @@
-"""Generate the 14-slide 16:9 defense presentation for VARKT Luna-2 project."""
+"""Генератор презентации (15 слайдов 16:9) для защиты проекта «Луна-2»."""
 
 import datetime
 import json
@@ -39,7 +39,7 @@ def add_rich_runs(
     color: RGBColor,
     bold: bool = False,
 ) -> None:
-    """Append text supporting _{sub} and ^{sup} typographic scripts instead of raw '_' / '^'."""
+    """Добавляет текст с настоящими подстрочными (_{...}) и надстрочными (^{...}) индексами."""
     token_re = re.compile(r"(_\{[^}]+\}|\^\{[^}]+\})")
     pos = 0
     for m in token_re.finditer(text):
@@ -105,13 +105,13 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 def add_header_footer(
     slide, title: str, slide_num: int, total: int = 14, footer_label: str | None = None
 ) -> None:
-    # Subtle light background
+    # Светлый фон слайда
     bg = slide.background
     fill = bg.fill
     fill.solid()
     fill.fore_color.rgb = LIGHT_BG
 
-    # Top header bar
+    # Верхняя синяя шапка слайда
     bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.95))
     bar.fill.solid()
     bar.fill.fore_color.rgb = NAVY
@@ -132,7 +132,7 @@ def add_header_footer(
     p.font.bold = True
     p.font.color.rgb = WHITE
 
-    # Footer
+    # Нижний колонтитул
     ft = slide.shapes.add_textbox(Inches(0.55), Inches(7.05), Inches(9.5), Inches(0.32))
     fp = ft.text_frame.paragraphs[0]
     fp.text = "МАИ, Институт №8, каф. 806  |  ВАРКТ: Миссия «Луна-2»  |  Группа М8О-114БВ-26"
@@ -230,7 +230,7 @@ def add_pic_fit(
 
 
 def render_slide5_formulas(out_path: pathlib.Path, logger: logging.Logger) -> pathlib.Path:
-    """Render 300-DPI mathtext card for Slide 5 simplified 1st-year physics laws."""
+    """Рисует карточку 300 DPI с простыми формулами 1-го курса для 5-го слайда."""
     with plt.rc_context({"font.family": "DejaVu Sans", "mathtext.fontset": "dejavusans"}):
         fig, ax = plt.subplots(figsize=(6.2, 4.1), dpi=300)
         fig.patch.set_facecolor("white")
@@ -289,7 +289,7 @@ def render_slide5_formulas(out_path: pathlib.Path, logger: logging.Logger) -> pa
 def render_slide7_formulas(
     out_path: pathlib.Path, bal: dict, logger: logging.Logger
 ) -> pathlib.Path:
-    """Render 300-DPI mathtext card for Slide 7 Mun transfer ballistics."""
+    """Рисует карточку 300 DPI с формулами перелёта к Муне для 7-го слайда."""
     v_orb_s = fmt_ru(bal["v_parking_ms"], 1)
     v_tli_s = fmt_ru(bal["v_tli_periapsis_ms"], 1)
     dv_tli_s = fmt_ru(bal["dv_tli_ms"], 1)
@@ -412,7 +412,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
 
-    # ---------- SLIDE 1: TITLE ----------
+    # ---------- СЛАЙД 1: ТИТУЛЬНЫЙ ----------
     s1 = prs.slides.add_slide(blank)
     s1.background.fill.solid()
     s1.background.fill.fore_color.rgb = NAVY
@@ -464,7 +464,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         pp.font.bold = idx == 0
         pp.font.color.rgb = WHITE if idx < 3 else RGBColor(165, 190, 222)
 
-    # ---------- SLIDE 2: TEAM ----------
+    # ---------- СЛАЙД 2: КОМАНДА ----------
     s2 = prs.slides.add_slide(blank)
     add_header_footer(s2, "Состав команды «Луна-2» и распределение ролей", 2)
     add_styled_table(
@@ -500,7 +500,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         font_size=13.0,
     )
 
-    # ---------- SLIDE 3: HISTORICAL MISSION & GOALS ----------
+    # ---------- СЛАЙД 3: ИСТОРИЯ И ЦЕЛЬ ----------
     s3 = prs.slides.add_slide(blank)
     add_header_footer(s3, "Миссия «Луна-2» (1959): цель, задачи и масштабирование в KSP", 3)
     add_bullets(
@@ -537,7 +537,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         font_size=12.0,
     )
 
-    # ---------- SLIDE 4: ROCKET ARCHITECTURE ----------
+    # ---------- СЛАЙД 4: КОНСТРУКЦИЯ РАКЕТЫ ----------
     s4 = prs.slides.add_slide(blank)
     add_header_footer(s4, "Конструкция 3-ступенчатой РН «Восток-Л» и АМС «Луна-2» в KSP", 4)
     s1_s, s2_s, s3_s = specs["stage1"], specs["stage2"], specs["stage3"]
@@ -572,7 +572,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     )
     add_pic_fit(s4, shots / "stage_01_launchpad.png", 8.35, 1.3, 4.45, 5.4)
 
-    # ---------- SLIDE 5: PHYSICAL MODEL ----------
+    # ---------- СЛАЙД 5: ФИЗИЧЕСКАЯ МОДЕЛЬ ----------
     s5 = prs.slides.add_slide(blank)
     add_header_footer(s5, "Физическая модель активного участка выведения", 5)
     s5_box = s5.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(5.98), Inches(4.06))
@@ -597,7 +597,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     )
     add_pic_fit(s5, plots / "fig0_forces_diagram.png", 6.55, 1.20, 6.25, 5.55)
 
-    # ---------- SLIDE 6: MATHEMATICAL MODEL (EULER) ----------
+    # ---------- СЛАЙД 6: МЕТОД ЭЙЛЕРА ----------
     s6 = prs.slides.add_slide(blank)
     add_header_footer(s6, "Математическая модель: расчёт траектории методом Эйлера", 6)
     eq_box = s6.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(12.37), Inches(3.85))
@@ -625,7 +625,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
         font_size=12.8,
     )
 
-    # ---------- SLIDE 7: MUN TRANSFER BALLISTICS ----------
+    # ---------- СЛАЙД 7: ПЕРЕЛЁТ К МУНЕ ----------
     s7 = prs.slides.add_slide(blank)
     add_header_footer(s7, "Баллистический расчёт перелёта к Муне и скорости соударения", 7)
     s7_box = s7.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.48), Inches(1.18), Inches(6.18), Inches(4.26))
@@ -650,7 +650,7 @@ def build_presentation(project_dir: pathlib.Path, logger: logging.Logger) -> pat
     )
     add_pic_fit(s7, plots / "fig7_mun_transfer_orbit.png", 6.8, 1.15, 6.0, 5.7)
 
-    # ---------- SLIDE 8: EULER STEP & RUNTIME ----------
+    # ---------- СЛАЙД 8: ВЫБОР ШАГА И ВРЕМЯ РАБОТЫ ----------
     s8 = prs.slides.add_slide(blank)
     add_header_footer(s8, "Метод Эйлера: выбор шага Δt и время работы программы", 8)
     add_pic_fit(s8, plots / "fig8_numerical_verification.png", 0.5, 1.25, 7.1, 5.45)

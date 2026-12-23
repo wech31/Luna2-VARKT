@@ -1,4 +1,4 @@
-"""Compile a 1280x720 MP4 MVP video report from real KSP flight frames and comparison plots."""
+"""Сборка чернового видеоотчёта 1280x720 MP4 из кадров полёта KSP и графиков."""
 
 import datetime
 import json
@@ -56,7 +56,7 @@ def make_title_card(title: str, subtitle: str, bullets: list[str] | None = None)
     img = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 26, 48))
     draw = ImageDraw.Draw(img)
 
-    # Top accent bar
+    # Верхняя синяя полоса
     draw.rectangle([0, 0, VIDEO_W, 10], fill=(46, 134, 222))
     draw.rectangle([0, VIDEO_H - 10, VIDEO_W, VIDEO_H], fill=(46, 134, 222))
 
@@ -85,7 +85,7 @@ def make_title_card(title: str, subtitle: str, bullets: list[str] | None = None)
 
 
 def make_interlude_card(heading: str, lines: list[str]) -> np.ndarray:
-    """Create a centered 1280x720 dark-navy transition card with guaranteed safe margins."""
+    """Делает тёмно-синий слайд-перебивку 1280x720 с отступами."""
     img = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 26, 48))
     draw = ImageDraw.Draw(img)
     draw.rectangle([0, 0, VIDEO_W, 10], fill=(46, 134, 222))
@@ -102,7 +102,7 @@ def make_interlude_card(heading: str, lines: list[str]) -> np.ndarray:
     f_sub = load_font(20, bold=False)
     for ln in lines:
         if "_{" in ln:
-            # Render segment with genuine lowered subscript cleanly
+            # Рисуем текст с аккуратным подстрочным индексом
             parts = ln.split("_{", 1)
             sub_txt, tail = parts[1].split("}", 1)
             w1 = draw.textlength(parts[0], font=f_line)
@@ -185,7 +185,7 @@ def main() -> None:
     )
 
     try:
-        # 1. Opening Title Card
+        # 1. Вступительная заставка
         card1 = make_title_card(
             "Проект ВАРКТ: Миссия АМС «Луна-2» (1959)",
             "Моделирование полёта в Kerbal Space Program (kRPC) и верификация физ-мат модели",
@@ -201,7 +201,7 @@ def main() -> None:
         )
         total_frames += write_hold(writer, card1, 4.0)
 
-        # 2. Strictly chronological KSP flight sequence (LaunchPad -> ascent -> orbit -> TLI -> Mun impact)
+        # 2. Хронологический ряд полёта в KSP (старт -> выведение -> орбита -> TLI -> удар о Муну)
         p_pad = project_dir / "screenshots" / "stage_01_launchpad.png"
         if p_pad.exists():
             total_frames += write_hold(
@@ -260,7 +260,7 @@ def main() -> None:
                 frame_arr = fit_image_with_banner(vf, banner, dark_bg=True)
                 total_frames += write_hold(writer, frame_arr, 0.167)
 
-        # 3. Physics Model & Verification Plots
+        # 3. Графики математической модели и сравнения с KSP
         card2 = make_title_card(
             "Физико-математическая модель и сравнение с KSP",
             "Система ОДУ в криволинейных координатах вращающегося Кербина (метод RK4)",
@@ -294,7 +294,7 @@ def main() -> None:
             if p.exists():
                 total_frames += write_hold(writer, fit_image_with_banner(p, label, dark_bg=False), dur)
 
-        # 4. Closing Summary Card
+        # 4. Финальный слайд с итогами
         v_imp_ksp = imp.get("impact_orbital_speed_ms") or imp.get("impact_surface_speed_ms") or 0.0
         card3 = make_title_card(
             "Итоги миссии «Луна-2» — 3 модели сопоставлены",

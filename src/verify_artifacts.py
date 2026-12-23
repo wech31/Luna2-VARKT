@@ -1,4 +1,4 @@
-"""Automated end-to-end validator for all Luna-2 VARKT project deliverables."""
+"""Автоматическая проверка всех итоговых файлов проекта «Луна-2»."""
 
 import datetime
 import json
@@ -49,7 +49,7 @@ def main() -> None:
 
     failures: list[str] = []
 
-    # 1. Verify KSP & kRPC installation cleanliness
+    # 1. Проверяем чистоту сборки KSP и kRPC
     ksp_checks = {
         "KSP_x64.exe": (KSP_DIR / "KSP_x64.exe").exists(),
         "KRPC.dll": (KSP_DIR / "GameData" / "kRPC" / "KRPC.dll").exists(),
@@ -61,7 +61,7 @@ def main() -> None:
         if not ok:
             failures.append(f"KSP check failed: {k}")
 
-    # 2. Verify telemetry & convergence metrics
+    # 2. Проверяем телеметрию и сходимость модели
     ascent_csv = project_dir / "data" / "telemetry_ascent.csv"
     if not ascent_csv.exists():
         failures.append("Missing data/telemetry_ascent.csv")
@@ -83,7 +83,7 @@ def main() -> None:
             if err > 5.0:
                 failures.append(f"Ascent end error for {key} exceeded 5%: {err:.2f}%")
 
-    # 3. Verify GOST .docx report & print-ready .pdf
+    # 3. Проверяем отчёт DOCX по ГОСТ и PDF под печать
     docx_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.docx"
     if not docx_path.exists():
         failures.append("Missing docs/Отчет_Луна2_ВАРКТ.docx")
@@ -99,7 +99,7 @@ def main() -> None:
             para_count = len(list(root.iter(f"{w}p")))
             omath_count = len(list(root.iter(f"{m_ns}oMath")))
 
-            # Verify no raw math underscores remain in non-code paragraphs
+            # Проверяем, что в обычном тексте и таблицах не осталось сырых подчёркиваний '_'
             protected_re = re.compile(
                 r"(?:[A-Za-z0-9_\-./]+/)?[A-Za-z0-9_\-]+\.(?:py|csv|json|png|md|craft|cs|docx|pptx|mp4|pdf)"
                 r"|\b(?:Luna2_VostokL|probeCoreSphere_v2|probeCoreHex_v2|fmt_ru|fmt_sci_ru|ejectionForce|AI_Usage_Log)\b"
@@ -156,7 +156,7 @@ def main() -> None:
         if pdf_kb < 100.0:
             failures.append(f"PDF report unexpectedly small: {pdf_kb:.1f} KB")
 
-    # 4. Verify 15-slide .pptx presentation (14 main + 1 backup)
+    # 4. Проверяем презентацию (15 слайдов: 14 основных + 1 резервный)
     pptx_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"
     if not pptx_path.exists():
         failures.append("Missing docs/Презентация_Луна2_ВАРКТ.pptx")
@@ -187,7 +187,7 @@ def main() -> None:
         if pptx_raw_underscores:
             failures.append(f"Found raw math underscores in PPTX: {pptx_raw_underscores[:10]}")
 
-    # 5. Verify MP4 video MVP
+    # 5. Проверяем видеоотчёт MP4
     mp4_path = project_dir / "video" / "Luna2_Video_Report_MVP.mp4"
     if not mp4_path.exists():
         failures.append("Missing video/Luna2_Video_Report_MVP.mp4")
@@ -206,7 +206,7 @@ def main() -> None:
         if mp4_path.stat().st_size < 100_000:
             failures.append("MP4 video file unexpectedly small")
 
-    # 6. Verify defense cheat-sheet markdown and AI usage log
+    # 6. Проверяем шпаргалку к защите и лог ИИ
     guide_path = project_dir / "docs" / "Шпаргалка_Защита_и_Видео_Луна2.md"
     logger.info("Defense guide exists: %s", guide_path.exists())
     if not guide_path.exists():
@@ -216,7 +216,7 @@ def main() -> None:
     if not ai_log_path.exists():
         failures.append("Missing docs/AI_Usage_Log.md")
 
-    # 7. Check logs exist
+    # 7. Проверяем, что пишутся файлы логов
     log_files = list((project_dir / "logs").glob("*.log"))
     logger.info("Log files present in logs/: %d", len(log_files))
 

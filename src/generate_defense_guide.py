@@ -1,4 +1,4 @@
-"""Generate the 7-minute oral defense script, Timokhin Q&A cheat-sheet, and Dec 10 checklist."""
+"""Генератор текста выступления, шпаргалки на вопросы Тимохина и инструкции по OBS."""
 
 import datetime
 import json
@@ -174,7 +174,7 @@ def build_karpukhin_personal_card(specs: dict, metrics: dict) -> str:
     dv_tli_k = tli_b.get("dv_planned_ms") or 0.0
     t_tr_h = imp.get("transfer_time_hours") or 0.0
 
-    # Locate dt=0.05 s row in numerical_verification
+    # Находим строку с шагом dt = 0.05 с в результатах проверки
     dts = num_v["dts"]
     idx_05 = dts.index(0.05) if 0.05 in dts else 0
     euler_h_05 = num_v["euler_err_h_m"][idx_05]

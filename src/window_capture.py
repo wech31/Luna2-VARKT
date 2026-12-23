@@ -1,4 +1,4 @@
-"""Win32 window capture helper for grabbing real KSP 1.12.3 screenshots and video frames."""
+"""Помощник на Win32 для снятия скриншотов и кадров видео прямо из окна KSP 1.12.3."""
 
 import ctypes
 from ctypes import wintypes
@@ -21,7 +21,7 @@ class RECT(ctypes.Structure):
 
 
 def find_ksp_hwnd() -> int | None:
-    """Find the top-level HWND of Kerbal Space Program."""
+    """Ищет главное окно Kerbal Space Program (HWND)."""
     user32 = ctypes.windll.user32
     found_hwnds: list[int] = []
 
@@ -44,8 +44,7 @@ def find_ksp_hwnd() -> int | None:
 
 
 def capture_ksp_image(hwnd: int | None = None) -> Image.Image | None:
-    """Capture the KSP window using Win32 PrintWindow (works even if partially covered),
-    falling back to PIL ImageGrab on the window rectangle."""
+    """Снимает окно KSP через PrintWindow, а при неудаче — через PIL ImageGrab."""
     if hwnd is None:
         hwnd = find_ksp_hwnd()
     if hwnd is None:
@@ -66,7 +65,7 @@ def capture_ksp_image(hwnd: int | None = None) -> Image.Image | None:
         logger.warning("KSP window rect too small: %dx%d", width, height)
         return None
 
-    # First try PrintWindow with PW_RENDERFULLCONTENT (2) for DirectX/Unity frames
+    # Сначала пробуем PrintWindow с флагом PW_RENDERFULLCONTENT (2) для DirectX/Unity
     try:
         hwnd_dc = user32.GetWindowDC(hwnd)
         mfc_dc = gdi32.CreateCompatibleDC(hwnd_dc)
@@ -117,7 +116,7 @@ def capture_ksp_image(hwnd: int | None = None) -> Image.Image | None:
         gdi32.DeleteDC(mfc_dc)
         user32.ReleaseDC(hwnd, hwnd_dc)
 
-        # Verify image is not completely black (some DX11 surfaces return black on PrintWindow)
+        # Проверяем, что кадр не полностью чёрный (DX11 иногда отдаёт пустоту)
         if img is not None:
             extrema = img.getextrema()
             max_val = max(hi for (_lo, hi) in extrema)
@@ -127,7 +126,7 @@ def capture_ksp_image(hwnd: int | None = None) -> Image.Image | None:
     except Exception:
         logger.warning("PrintWindow capture raised exception, trying ImageGrab", exc_info=True)
 
-    # Fallback: grab screen bbox of the KSP window
+    # Запасной вариант: снимаем область окна с экрана
     try:
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE if minimized
         img = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
@@ -138,7 +137,7 @@ def capture_ksp_image(hwnd: int | None = None) -> Image.Image | None:
 
 
 def is_whatsnew_visible(img: Image.Image) -> bool:
-    """Detect whether the KSP 1.12 'On Final Approach' What's New dialog is open."""
+    """Проверяет, открыто ли стартовое окно обновления KSP 1.12."""
     if img is None:
         return False
     rgb = img.convert("RGB")
@@ -248,7 +247,7 @@ def dismiss_whatsnew_dialog(hwnd: int | None = None) -> bool:
         return False
 
     user32 = ctypes.windll.user32
-    # Enable DPI awareness so SetCursorPos / SendInput match physical screen pixels from ClientToScreen
+    # Включаем учёт DPI, чтобы координаты окна совпадали с реальными пикселями экрана
     try:
         user32.SetProcessDPIAware()
     except Exception:
@@ -318,7 +317,7 @@ def dismiss_whatsnew_dialog(hwnd: int | None = None) -> bool:
 def save_ksp_screenshot(
     out_path: pathlib.Path, hwnd: int | None = None, jpeg_quality: int = 88
 ) -> bool:
-    """Capture KSP window and save to PNG or JPEG."""
+    """Снимает окно KSP и сохраняет в PNG или JPEG."""
     img = capture_ksp_image(hwnd=hwnd)
     if img is None:
         return False

@@ -1,4 +1,4 @@
-"""End-to-end KSP 1.12.3 launcher and mission runner using krpctools TestingTools."""
+"""Скрипт запуска KSP 1.12.3 и полного автоматического полёта миссии «Луна-2»."""
 
 import datetime
 import logging
@@ -48,7 +48,7 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 
 
 def configure_ksp_settings(ksp_dir: pathlib.Path, logger: logging.Logger) -> None:
-    """Ensure KSP runs windowed 1280x720 and never pauses when unfocused."""
+    """Настраивает оконный режим 1280x720 и отключает паузу при потере фокуса."""
     settings_path = ksp_dir / "settings.cfg"
     if settings_path.exists():
         txt = settings_path.read_text(encoding="utf-8", errors="replace")
@@ -68,7 +68,7 @@ def configure_ksp_settings(ksp_dir: pathlib.Path, logger: logging.Logger) -> Non
             if pattern.search(txt):
                 txt = pattern.sub(f"{key} = {val}", txt)
             else:
-                # Insert top-level KSP settings right after SETTINGS_FILE_VERSION (before nested {} blocks)
+                # Вставляем настройки в корень settings.cfg сразу после SETTINGS_FILE_VERSION
                 if re.search(r"(?m)^SETTINGS_FILE_VERSION\s*=.*$", txt):
                     txt = re.sub(
                         r"(?m)^(SETTINGS_FILE_VERSION\s*=.*)$",
@@ -94,7 +94,7 @@ def configure_ksp_settings(ksp_dir: pathlib.Path, logger: logging.Logger) -> Non
 
 
 def wait_for_krpc_flight(proc: subprocess.Popen, timeout_s: float, logger: logging.Logger):
-    """Poll kRPC TCP server until KSP reaches Flight scene with an active vessel."""
+    """Ждёт подключения к kRPC и выхода игры на стартовый стол."""
     deadline = time.perf_counter() + timeout_s
     last_err = ""
     while time.perf_counter() < deadline:
@@ -125,7 +125,7 @@ def wait_for_krpc_flight(proc: subprocess.Popen, timeout_s: float, logger: loggi
 
 
 def cleanup_testing_tools(ksp_dir: pathlib.Path, project_dir: pathlib.Path, logger: logging.Logger) -> None:
-    """Remove temporary TestingTools test DLLs while keeping clean kRPC + user craft ready."""
+    """Удаляет временные тестовые DLL после полёта, оставляя чистую сборку KSP + kRPC."""
     krpc_dir = ksp_dir / "GameData" / "kRPC"
     for fname in ("TestingTools.dll", "TestingTools.xml", "KRPC.Benchmark.dll", "KRPC.Benchmark.xml", "SuppressWhatsNew.dll"):
         fpath = krpc_dir / fname
@@ -133,7 +133,7 @@ def cleanup_testing_tools(ksp_dir: pathlib.Path, project_dir: pathlib.Path, logg
             fpath.unlink()
             logger.info("Removed temporary test addon file: %s", fpath)
 
-    # Also stage Luna2_VostokL.craft into a clean user sandbox save
+    # Закидываем ракету Luna2_VostokL.craft в ангар VAB
     user_save_vab = ksp_dir / "saves" / "Luna2_VARKT" / "Ships" / "VAB"
     user_save_vab.mkdir(parents=True, exist_ok=True)
     shutil.copy2(project_dir / "ksp" / "Luna2_VostokL.craft", user_save_vab / "Luna2_VostokL.craft")
@@ -155,13 +155,13 @@ def main() -> None:
     game.kill_all()
     time.sleep(1.0)
 
-    # Install TestingTools addon & auto-start kRPC settings.cfg
+    # Ставим временный аддон автозапуска и конфиг kRPC
     game.install_addon()
     suppress_src = project_dir / "ksp" / "SuppressWhatsNew.dll"
     suppress_dst = KSP_DIR / "GameData" / "kRPC" / "SuppressWhatsNew.dll"
     shutil.copy2(suppress_src, suppress_dst)
     logger.info("Installed native WhatsNew suppressor addon: %s", suppress_dst)
-    # Hide kRPC main server window so KSP screenshots are completely unobstructed
+    # Скрываем окно сервера kRPC, чтобы не перекрывало скриншоты KSP
     krpc_cfg = KSP_DIR / "GameData" / "kRPC" / "PluginData" / "settings.cfg"
     if krpc_cfg.exists():
         ktxt = krpc_cfg.read_text(encoding="utf-8", errors="replace")
@@ -169,7 +169,7 @@ def main() -> None:
         krpc_cfg.write_text(ktxt, encoding="utf-8")
         logger.info("Set mainWindowVisible = False in %s", krpc_cfg)
     game.copy_blank_save("krpctest")
-    # Patch bundled 1.12.5 save version down to installed 1.12.3 so KSPUpgradePipeline accepts it
+    # Ставим версию сохранения 1.12.3 вместо 1.12.5 для совместимости
     sfs_path = KSP_DIR / "saves" / "krpctest" / "persistent.sfs"
     if sfs_path.exists():
         sfs_txt = sfs_path.read_text(encoding="utf-8", errors="replace")
@@ -178,7 +178,7 @@ def main() -> None:
         logger.info("Patched %s save version 1.12.5 -> 1.12.3", sfs_path)
     logger.info("Installed TestingTools addon and blank save 'krpctest'")
 
-    # Stage craft into both global VAB and krpctest save VAB
+    # Копируем .craft ракеты в ангар VAB игры и тестового сохранения
     craft_src = project_dir / "ksp" / "Luna2_VostokL.craft"
     for dst_dir in (
         KSP_DIR / "Ships" / "VAB",
@@ -187,7 +187,7 @@ def main() -> None:
         dst_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(craft_src, dst_dir / "Luna2_VostokL.craft")
 
-    # Clear old video frames
+    # Очищаем старые кадры видео перед новым прогоном
     frames_dir = project_dir / "screenshots" / "video_frames"
     if frames_dir.exists():
         shutil.rmtree(frames_dir)

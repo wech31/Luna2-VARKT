@@ -1,11 +1,11 @@
-"""Automated KSP + kRPC autopilot for the 3-stage Vostok-L / Luna-2 mission.
+"""Автопилот на Python + kRPC для 3-ступенчатой ракеты «Восток-Л» / АМС «Луна-2» в KSP.
 
-Executes:
-1. Active ascent with programmatic gravity turn and Stage 1 -> Stage 2 separation
-   into 85 km apoapsis (recording telemetry at ~13 Hz to data/telemetry_ascent.csv).
-2. Circularization into low Kerbin parking orbit (~85 x 85 km).
-3. Stage 3 ("Block E") Trans-Munar Injection targeting direct Mun surface impact,
-   separation of the spherical Luna-2 probe, approach, and impact telemetry logging.
+Что делает скрипт:
+1. Активное выведение на орбиту с программным наклоном, сбросом 1-й ступени и
+   записью телеметрии (~13 Гц) в data/telemetry_ascent.csv.
+2. Выход на круговую опорную орбиту около 85 x 85 км.
+3. Поиск окна перелёта к Муне, запуск 3-й ступени «Блок Е», отделение
+   сферической АМС «Луна-2» и запись телеметрии до удара о поверхность.
 """
 
 import csv
@@ -53,7 +53,7 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 
 
 def compute_target_pitch(altitude_m: float, gt_cfg: dict) -> float:
-    """Programmatic gravity-turn pitch law shared identically with the physics model."""
+    """Считает целевой угол тангажа по высоте (тот же закон, что и в физмодели)."""
     h_start = float(gt_cfg["turn_start_altitude_m"])
     h_end = float(gt_cfg["turn_end_altitude_m"])
     gamma = float(gt_cfg["turn_exponent"])
@@ -66,7 +66,7 @@ def compute_target_pitch(altitude_m: float, gt_cfg: dict) -> float:
 
 
 def great_circle_downrange(r0: np.ndarray, r_cur: np.ndarray, radius_m: float) -> float:
-    """Compute surface arc distance along Kerbin from initial launch position vector."""
+    """Дальность полёта по дуге поверхности Кербина от точки старта."""
     n0 = np.linalg.norm(r0)
     nc = np.linalg.norm(r_cur)
     if n0 <= 0 or nc <= 0:
@@ -82,15 +82,15 @@ def wait_game_seconds(sc, seconds: float, poll_s: float = 0.05) -> None:
 
 
 def find_mun_impact_node(vessel, sc, logger: logging.Logger):
-    """Search over one parking orbit for a prograde TLI node that directly impacts Mun."""
+    """Перебирает точки на опорной орбите и подбирает импульс для прямого попадания в Муну."""
     period = vessel.orbit.period
     ut_now = sc.ut
-    best = None  # (score, ut_burn, dv, mun_pe_alt)
+    best = None  # (оценка, время манёвра, импульс dv, перицентр над Муной)
 
     logger.info(
         "Scanning for direct Mun impact TLI window (parking period=%.1f s)...", period
     )
-    # Coarse scan: 40 angles x 6 dv values
+    # Грубый перебор: 40 точек по орбите x 6 вариантов импульса
     for i in range(40):
         ut_cand = ut_now + 140.0 + (period * i / 40.0)
         for dv_cand in (840.0, 850.0, 860.0, 870.0, 880.0, 890.0):
@@ -99,14 +99,14 @@ def find_mun_impact_node(vessel, sc, logger: logging.Logger):
                 nxt = node.orbit.next_orbit
                 if nxt is not None and nxt.body.name == "Mun":
                     pe_alt = float(nxt.periapsis_altitude)
-                    # Prefer direct impact (pe_alt < -20 km, closest to center -200 km)
+                    # Выбираем прямое попадание (перицентр < 0, ближе к -120 км)
                     score = abs(pe_alt - (-120000.0)) if pe_alt < 0 else (1e9 + pe_alt)
                     if best is None or score < best[0]:
                         best = (score, ut_cand, dv_cand, pe_alt)
             finally:
                 node.remove()
 
-    # If Mun phase angle wasn't hit on this orbit, check next 2 orbits
+    # Если на текущем витке Муну не поймали — смотрим следующие 2 витка
     if best is None:
         logger.info("No encounter on orbit 1, scanning orbits 2-3...")
         for i in range(60):
@@ -134,7 +134,7 @@ def find_mun_impact_node(vessel, sc, logger: logging.Logger):
         best_pe,
     )
 
-    # Fine refinement around coarse optimum
+    # Точная подгонка времени и импульса вокруг найденного варианта
     for dt_off in np.linspace(-30.0, 30.0, 13):
         for dv_off in np.linspace(-10.0, 10.0, 11):
             ut_cand = best_ut + float(dt_off)
@@ -161,9 +161,9 @@ def find_mun_impact_node(vessel, sc, logger: logging.Logger):
 
 
 def find_midcourse_mun_correction(vessel, sc, logger: logging.Logger):
-    """If post-TLI burn drifted slightly outside Mun's SOI, find a small prograde/normal/radial correction."""
+    """Если после импульса траектория чуть ушла — подбирает небольшую коррекцию к Муне."""
     ut_burn = float(sc.ut) + 45.0
-    best = None  # (score, pro, norm, rad, pe_alt)
+    best = None  # (оценка, prograde, normal, radial, перицентр над Муной)
     for pro in np.linspace(-25.0, 25.0, 11):
         for rad in (-15.0, 0.0, 15.0):
             node = vessel.control.add_node(ut_burn, prograde=float(pro), radial=float(rad))
@@ -196,11 +196,11 @@ def execute_burn_node(
     on_frame: Callable[[str], None] | None = None,
     stage_label: str = "burn",
 ) -> dict:
-    """Warp to maneuver node and execute it cleanly with Tsiolkovsky burn-time calculation."""
+    """Перематывает время к манёвровому узлу и выполняет включение двигателя по Циолковскому."""
     sc = conn.space_center
     dv_total = float(node.delta_v)
 
-    # Calculate burn time via rocket equation using active engine parameters
+    # Считаем время работы двигателя по формуле Циолковского
     f_avail = float(vessel.available_thrust)
     isp = float(vessel.specific_impulse)
     if f_avail <= 0 or isp <= 0:
@@ -231,7 +231,7 @@ def execute_burn_node(
         sc.warp_to(burn_start_ut - 20.0)
         time.sleep(0.5)
 
-    # Re-align accurately after warp
+    # Повторно выравниваем ракету после перемотки времени
     vessel.auto_pilot.reference_frame = node.reference_frame
     vessel.auto_pilot.target_direction = (0.0, 1.0, 0.0)
     while sc.ut < burn_start_ut:
@@ -245,7 +245,7 @@ def execute_burn_node(
     while True:
         rem = float(node.remaining_delta_v)
         burn_vec = node.remaining_burn_vector(node.reference_frame)
-        # Stop if node flips behind us or remaining dv is tiny
+        # Останавливаемся, если узел уже позади или остаток меньше 0,4 м/с
         if rem < 0.4 or burn_vec[1] < 0.0:
             break
         if rem > 30.0:
@@ -291,7 +291,7 @@ def run_mission(
     capture_milestone: Callable[[str], None] | None = None,
     capture_video_frame: Callable[[str], None] | None = None,
 ) -> dict:
-    """Run the complete Luna-2 mission on the currently active vessel on LaunchPad."""
+    """Запускает полный цикл полёта «Луны-2» для ракеты на стартовом столе."""
     specs_path = project_dir / "data" / "rocket_specs.json"
     specs = json.loads(specs_path.read_text(encoding="utf-8"))
     gt_cfg = specs["gravity_turn"]
@@ -307,7 +307,7 @@ def run_mission(
     flight_orb = vessel.flight(orb_frame)
     flight_default = vessel.flight()
 
-    # Wait until KSP unpacks vessel physics so Rigidbody masses reflect true 35,140 kg
+    # Ждём, пока KSP прогрузит физику корабля и масса станет реальной (35 140 кг)
     unpack_deadline = time.perf_counter() + 25.0
     while time.perf_counter() < unpack_deadline:
         if (not vessel.packed) and float(vessel.mass) > 30000.0:
@@ -324,7 +324,7 @@ def run_mission(
         flight_surf.mean_altitude,
     )
 
-    # Set camera cleanly for visual clarity
+    # Выставляем удобный ракурс камеры для скриншотов и видео
     try:
         sc.camera.mode = sc.CameraMode.automatic
         sc.camera.distance = 28.0
@@ -338,7 +338,7 @@ def run_mission(
     if capture_video_frame:
         capture_video_frame("launchpad")
 
-    # Engage autopilot vertically
+    # Включаем автопилот строго вверх (90°) на восток (азимут 90°)
     vessel.control.sas = False
     vessel.control.rcs = False
     vessel.control.throttle = 1.0
@@ -351,12 +351,12 @@ def run_mission(
     initial_alt = float(flight_surf.mean_altitude)
     initial_mass = float(vessel.mass)
 
-    # Ignite Stage 1 (Skipper)
+    # Зажигание 1-й ступени (Skipper)
     t_launch = float(sc.ut)
     vessel.control.activate_next_stage()
     logger.info("LIFTOFF! t_launch_ut=%.2f, M0=%.2f kg, h0=%.2f m", t_launch, initial_mass, initial_alt)
 
-    # Wait brief moment for thrust to spool
+    # Короткая пауза, чтобы двигатель вышел на тягу
     wait_game_seconds(sc, 0.1)
 
     ascent_csv = project_dir / "data" / "telemetry_ascent.csv"
@@ -418,16 +418,16 @@ def run_mission(
             mass_now = float(vessel.mass)
             thrust_now = float(vessel.thrust)
 
-            # Gravity turn command
+            # Задаём программный угол наклона ракеты
             target_pitch = compute_target_pitch(alt, gt_cfg)
             vessel.auto_pilot.target_pitch_and_heading(target_pitch, 90.0)
 
-            # Active max vacuum thrust
+            # Суммарная вакуумная тяга включённых двигателей
             active_vac_thrust = sum(
                 float(e.max_vacuum_thrust) for e in vessel.parts.engines if e.active
             )
 
-            # Stage 1 burnout & separation logic
+            # Отслеживаем выгорание 1-й ступени и разделение через 0,5 с
             if not s1_burned_out and t_rel > 15.0 and thrust_now < 1000.0:
                 s1_burned_out = True
                 s1_burnout_ut = ut
@@ -465,7 +465,7 @@ def run_mission(
                     float(vessel.thrust),
                 )
 
-            # Log at ~20 Hz game time
+            # Пишем строку телеметрии в CSV (~13-20 Гц)
             if ut - last_log_ut >= 0.045:
                 drag_vec = flight_surf.drag
                 drag_mag = math.sqrt(
@@ -503,7 +503,7 @@ def run_mission(
                 rows_written += 1
                 last_log_ut = ut
 
-            # Milestone screenshots during ascent
+            # Делаем контрольные скриншоты этапов выведения
             if not shot_liftoff and alt >= 1200.0:
                 shot_liftoff = True
                 if capture_milestone:
@@ -517,13 +517,13 @@ def run_mission(
                 if capture_milestone:
                     capture_milestone("stage_04_stage1_sep")
 
-            # Periodic video frames (~2 fps wall time -> sped up smoothly in video)
+            # Снимаем кадры для видеоотчёта
             now_wall = time.perf_counter()
             if capture_video_frame and (now_wall - last_vid_wall) >= 0.6:
                 capture_video_frame("ascent")
                 last_vid_wall = now_wall
 
-            # MECO condition: apoapsis reaches target
+            # Отсечка тяги 2-й ступени (MECO) при достижении апоцентра 85 км
             if ap_alt >= target_ap:
                 vessel.control.throttle = 0.0
                 r_cur = np.array(vessel.position(body_frame), dtype=float)
@@ -559,7 +559,7 @@ def run_mission(
     mission_summary["ascent_rows"] = rows_written
     logger.info("Saved %d rows of ascent telemetry to %s", rows_written, ascent_csv)
 
-    # ---------------- PHASE 2: CIRCULARIZATION INTO ~85x85 km ORBIT ----------------
+    # ---------------- ЭТАП 2: ОКРУГЛЕНИЕ ОРБИТЫ (~85x85 км) ----------------
     logger.info("Coasting out of atmosphere to apoapsis for circularization...")
     vessel.auto_pilot.target_pitch_and_heading(0.0, 90.0)
     while float(flight_surf.mean_altitude) < 70500.0:
@@ -609,7 +609,7 @@ def run_mission(
     if capture_milestone:
         capture_milestone("stage_05_parking_orbit")
 
-    # ---------------- PHASE 3: STAGE 3 ("BLOCK E") TLI & DIRECT MUN IMPACT ----------------
+    # ---------------- ЭТАП 3: 3-Я СТУПЕНЬ «БЛОК Е», ПЕРЕЛЁТ И УДАР О МУНУ ----------------
     logger.info("Separating Stage 2 and activating Stage 3 (Block E, LV-909 Terrier)...")
     vessel.control.throttle = 0.0
     vessel.control.activate_next_stage()
@@ -624,7 +624,7 @@ def run_mission(
 
     tli_node, pred_mun_pe = find_mun_impact_node(vessel, sc, logger)
 
-    # Capture Map View showing the transfer trajectory intersecting Mun!
+    # Скриншот карты орбит с траекторией попадания в Муну
     try:
         sc.camera.mode = sc.CameraMode.map
         time.sleep(1.2)
@@ -638,7 +638,7 @@ def run_mission(
     except Exception:
         logger.warning("Could not switch to map camera for TLI screenshot", exc_info=True)
 
-    # Execute TLI burn on Stage 3 Block E
+    # Разгон 3-й ступени «Блок Е» к Муне
     tli_shot_taken = False
 
     def tli_frame_cb(lbl: str) -> None:
@@ -654,7 +654,7 @@ def run_mission(
     )
     tli_node.remove()
 
-    # Check resulting next_orbit
+    # Проверяем, сохранился ли перехват Муны после манёвра
     nxt_orb = vessel.orbit.next_orbit
     actual_pred_mun_pe = None
     ut_soi_change = None
@@ -690,7 +690,7 @@ def run_mission(
         "burn": tli_info,
     }
 
-    # Warp into Mun's SOI
+    # Перематываем время к сфере действия Муны
     transfer_csv = project_dir / "data" / "telemetry_transfer.csv"
     transfer_rows = []
     if ut_soi_change is not None:
@@ -714,7 +714,7 @@ def run_mission(
         mun_flight_orb = vessel.flight(mun_orb_frame)
         mun_flight_surf = vessel.flight(mun_surf_frame)
 
-        # Measure hyperbolic excess velocity v_inf from orbital energy inside Mun SOI
+        # Считаем скорость входа в сферу действия Муны (v_inf) из закона энергии
         r_soi_now = float(mun_flight_orb.mean_altitude) + R_MUN
         v_soi_now = float(mun_flight_orb.speed)
         eps_mun = 0.5 * v_soi_now ** 2 - MU_MUN / r_soi_now
@@ -729,7 +729,7 @@ def run_mission(
             v_imp_theoretical_from_soi,
         )
 
-        # If periapsis is above Mun surface, burn retrograde slightly to guarantee direct impact
+        # Если перицентр выше поверхности — чуть притормаживаем для гарантированного удара
         if float(vessel.orbit.periapsis_altitude) > -15000.0:
             logger.info(
                 "Mun Pe=%.1f m > -15 km; executing fine retrograde impact correction...",
@@ -746,7 +746,7 @@ def run_mission(
             vessel.control.throttle = 0.0
             logger.info("Corrected Mun Pe=%.1f m", float(vessel.orbit.periapsis_altitude))
 
-        # Separate Luna-2 spherical probe from Block E (Stage 0)
+        # Отделяем сферическую АМС «Луна-2» от 3-й ступени «Блок Е»
         logger.info("Separating spherical Luna-2 probe from Stage 3 (Block E)...")
         vessel.control.throttle = 0.0
         vessel.control.activate_next_stage()
@@ -756,7 +756,7 @@ def run_mission(
         except Exception:
             logger.warning("Could not zoom camera on Luna-2 probe", exc_info=True)
 
-        # Warp toward Mun surface (stop around ~30-60 km altitude)
+        # Ускоряем время до подлёта к Муне (~45 км до поверхности)
         logger.info("Coasting & warping Luna-2 probe toward Mun surface impact...")
         sc.rails_warp_factor = 4
         while True:
@@ -794,7 +794,7 @@ def run_mission(
         if capture_video_frame:
             capture_video_frame("mun_approach")
 
-        # Track real-time final plunge to Mun surface impact!
+        # Записываем финальное падение до самого столкновения с Муной
         last_alt_mun = None
         last_v_mun = None
         last_v_orb_mun = None
