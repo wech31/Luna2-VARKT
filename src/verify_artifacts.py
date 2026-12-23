@@ -4,6 +4,7 @@ import datetime
 import json
 import logging
 import pathlib
+import re
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -82,7 +83,7 @@ def main() -> None:
             if err > 5.0:
                 failures.append(f"Ascent end error for {key} exceeded 5%: {err:.2f}%")
 
-    # 3. Verify GOST .docx report
+    # 3. Verify GOST .docx report & print-ready .pdf
     docx_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.docx"
     if not docx_path.exists():
         failures.append("Missing docs/Отчет_Луна2_ВАРКТ.docx")
@@ -91,20 +92,59 @@ def main() -> None:
             media = [n for n in zf.namelist() if n.startswith("word/media/")]
             root = ET.fromstring(zf.read("word/document.xml"))
             w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            m_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
             pg_mar = root.find(f".//{w}pgMar")
             margins = dict(pg_mar.attrib) if pg_mar is not None else {}
             tbl_count = len(list(root.iter(f"{w}tbl")))
             para_count = len(list(root.iter(f"{w}p")))
+            omath_count = len(list(root.iter(f"{m_ns}oMath")))
+
+            # Verify no raw math underscores remain in non-code paragraphs
+            protected_re = re.compile(
+                r"(?:[A-Za-z0-9_\-./]+/)?[A-Za-z0-9_\-]+\.(?:py|csv|json|png|md|craft|cs|docx|pptx|mp4|pdf)"
+                r"|\b(?:Luna2_VostokL|probeCoreSphere_v2|probeCoreHex_v2|fmt_ru|fmt_sci_ru|ejectionForce|AI_Usage_Log)\b"
+            )
+            math_sub_re = re.compile(
+                r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
+            )
+            raw_underscores: list[str] = []
+            for p_el in root.iter(f"{w}p"):
+                is_code = any(
+                    rf.attrib.get(f"{w}ascii") == "Consolas"
+                    for rf in p_el.iter(f"{w}rFonts")
+                )
+                if is_code:
+                    continue
+                p_txt = "".join(t.text or "" for t in p_el.iter(f"{w}t"))
+                cleaned = protected_re.sub(" ", p_txt)
+                for mm in math_sub_re.finditer(cleaned):
+                    raw_underscores.append(mm.group(0))
+
             logger.info(
-                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, embedded_images=%d, margins=%s",
+                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, oMath=%d, embedded_images=%d, raw_math_underscores=%d, margins=%s",
                 docx_path.stat().st_size / 1024.0,
                 para_count,
                 tbl_count,
+                omath_count,
                 len(media),
+                len(raw_underscores),
                 margins,
             )
             if len(media) < 12:
                 failures.append(f"Expected >= 12 embedded images in DOCX, got {len(media)}")
+            if omath_count < 15:
+                failures.append(f"Expected >= 15 native OMML equations in DOCX, got {omath_count}")
+            if raw_underscores:
+                failures.append(f"Found raw math underscores in DOCX prose/tables: {raw_underscores[:10]}")
+
+    pdf_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.pdf"
+    if not pdf_path.exists():
+        failures.append("Missing docs/Отчет_Луна2_ВАРКТ.pdf")
+    else:
+        pdf_kb = pdf_path.stat().st_size / 1024.0
+        logger.info("PDF report check: size=%.1f KB", pdf_kb)
+        if pdf_kb < 100.0:
+            failures.append(f"PDF report unexpectedly small: {pdf_kb:.1f} KB")
 
     # 4. Verify 15-slide .pptx presentation (14 main + 1 backup)
     pptx_path = project_dir / "docs" / "Презентация_Луна2_ВАРКТ.pptx"

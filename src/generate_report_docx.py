@@ -4,9 +4,11 @@ import datetime
 import json
 import logging
 import pathlib
+import re
 import time
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
@@ -15,6 +17,18 @@ from docx.shared import Cm, Pt, RGBColor
 
 
 LOGGER_NAME = "generate_report_docx"
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+_SUP_MAP = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+_PROTECTED_RE = re.compile(
+    r"(?:[A-Za-z0-9_\-./]+/)?[A-Za-z0-9_\-]+\.(?:py|csv|json|png|md|craft|cs|docx|pptx|mp4|pdf)"
+    r"|\b(?:Luna2_VostokL|probeCoreSphere_v2|probeCoreHex_v2|fmt_ru|fmt_sci_ru|ejectionForce|AI_Usage_Log)\b"
+)
+_MATH_SUB_RE = re.compile(
+    r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
+)
 
 
 def fmt_ru(val: float, digits: int = 2) -> str:
@@ -23,8 +37,11 @@ def fmt_ru(val: float, digits: int = 2) -> str:
 
 
 def fmt_sci_ru(val: float, digits: int = 3) -> str:
-    """Format scientific notation with GOST decimal comma and readable exponent."""
-    return f"{val:.{digits}e}".replace(".", ",")
+    """Format scientific notation with GOST decimal comma and readable ×10^n exponent."""
+    s = f"{val:.{digits}e}"
+    mant, exp = s.split("e")
+    exp_str = str(int(exp)).translate(_SUP_MAP)
+    return f"{mant.replace('.', ',')} · 10{exp_str}"
 
 
 def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
@@ -109,6 +126,24 @@ def add_page_number_footer(section) -> None:
     run._r.append(fld_end)
 
 
+def _ensure_toc_style(doc: Document, name: str, bold: bool, left_indent_cm: float) -> None:
+    try:
+        st = doc.styles[name]
+    except KeyError:
+        st = doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+    st.font.name = "Times New Roman"
+    st.font.size = Pt(12)
+    st.font.color.rgb = RGBColor(0, 0, 0)
+    st.font.bold = bold
+    if st._element.rPr is not None and st._element.rPr.rFonts is not None:
+        st._element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+    st.paragraph_format.line_spacing = 1.15
+    st.paragraph_format.first_line_indent = Cm(0)
+    st.paragraph_format.left_indent = Cm(left_indent_cm)
+    st.paragraph_format.space_before = Pt(0)
+    st.paragraph_format.space_after = Pt(1)
+
+
 def configure_gost_document() -> Document:
     doc = Document()
     sec = doc.sections[0]
@@ -130,7 +165,268 @@ def configure_gost_document() -> Document:
     normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     normal.paragraph_format.space_before = Pt(0)
     normal.paragraph_format.space_after = Pt(0)
+
+    for h_name in ("Heading 1", "Heading 2"):
+        hst = doc.styles[h_name]
+        hst.font.name = "Times New Roman"
+        hst.font.size = Pt(14)
+        hst.font.bold = True
+        hst.font.color.rgb = RGBColor(0, 0, 0)
+        if hst._element.rPr is not None and hst._element.rPr.rFonts is not None:
+            hst._element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+        hst.paragraph_format.line_spacing = 1.5
+        hst.paragraph_format.keep_with_next = True
+
+    _ensure_toc_style(doc, "TOC 1", bold=True, left_indent_cm=0.0)
+    _ensure_toc_style(doc, "TOC 2", bold=False, left_indent_cm=0.75)
+
+    # Tell Word to prompt/update fields automatically on open
+    settings_el = doc.settings.element
+    if settings_el.find(qn("w:updateFields")) is None:
+        upd = OxmlElement("w:updateFields")
+        upd.set(qn("w:val"), "true")
+        settings_el.append(upd)
     return doc
+
+
+def _append_styled_run(
+    p,
+    text: str,
+    font_name: str,
+    font_size_pt: float,
+    bold: bool = False,
+    italic: bool = False,
+    subscript: bool = False,
+    superscript: bool = False,
+) -> None:
+    if not text:
+        return
+    r = p.add_run(text)
+    r.font.name = font_name
+    r.font.size = Pt(font_size_pt)
+    r.font.color.rgb = RGBColor(0, 0, 0)
+    r.bold = bold
+    r.italic = italic
+    if subscript:
+        r.font.subscript = True
+    if superscript:
+        r.font.superscript = True
+
+
+def add_rich_runs_docx(
+    p,
+    text: str,
+    font_name: str = "Times New Roman",
+    font_size_pt: float = 14,
+    bold: bool = False,
+    italic: bool = False,
+) -> None:
+    """Render prose/table text, converting math X_sub tokens to real Word subscripts while preserving file paths."""
+    pos = 0
+    for pm in _PROTECTED_RE.finditer(text):
+        if pm.start() > pos:
+            _emit_math_sub_segment(p, text[pos:pm.start()], font_name, font_size_pt, bold, italic)
+        _append_styled_run(p, pm.group(0), font_name, font_size_pt, bold=bold, italic=italic)
+        pos = pm.end()
+    if pos < len(text):
+        _emit_math_sub_segment(p, text[pos:], font_name, font_size_pt, bold, italic)
+
+
+def _emit_math_sub_segment(
+    p,
+    seg: str,
+    font_name: str,
+    font_size_pt: float,
+    bold: bool,
+    italic: bool,
+) -> None:
+    cur = 0
+    for m in _MATH_SUB_RE.finditer(seg):
+        if m.start() > cur:
+            _append_styled_run(p, seg[cur:m.start()], font_name, font_size_pt, bold=bold, italic=italic)
+        _append_styled_run(p, m.group(1), font_name, font_size_pt, bold=bold, italic=italic)
+        _append_styled_run(p, m.group(2), font_name, font_size_pt, bold=bold, italic=italic, subscript=True)
+        cur = m.end()
+    if cur < len(seg):
+        _append_styled_run(p, seg[cur:], font_name, font_size_pt, bold=bold, italic=italic)
+
+
+# -------------------- Native Word OMML Equation Builders --------------------
+
+def _m_el(tag: str):
+    return OxmlElement(f"m:{tag}")
+
+
+def _m_container(tag: str, children: list):
+    el = _m_el(tag)
+    for ch in children:
+        el.append(ch)
+    return el
+
+
+def m_r(text: str, normal: bool = False, sz_half_pt: int = 28):
+    """Build an <m:r> math run in Cambria Math with strict OOXML child order (<m:rPr> -> <w:rPr> -> <m:t>)."""
+    r = _m_el("r")
+    if normal:
+        r_pr = _m_el("rPr")
+        r_pr.append(_m_el("nor"))
+        r.append(r_pr)
+    w_rpr = OxmlElement("w:rPr")
+    r_fonts = OxmlElement("w:rFonts")
+    r_fonts.set(qn("w:ascii"), "Cambria Math")
+    r_fonts.set(qn("w:hAnsi"), "Cambria Math")
+    r_fonts.set(qn("w:cs"), "Cambria Math")
+    w_rpr.append(r_fonts)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(sz_half_pt))
+    sz_cs = OxmlElement("w:szCs")
+    sz_cs.set(qn("w:val"), str(sz_half_pt))
+    w_rpr.append(sz)
+    w_rpr.append(sz_cs)
+    r.append(w_rpr)
+
+    t = _m_el("t")
+    t.set(XML_SPACE, "preserve")
+    t.text = text
+    r.append(t)
+    return r
+
+
+def m_frac(num_els: list, den_els: list):
+    f = _m_el("f")
+    f_pr = _m_el("fPr")
+    typ = _m_el("type")
+    typ.set(qn("m:val"), "bar")
+    f_pr.append(typ)
+    f.append(f_pr)
+    f.append(_m_container("num", num_els))
+    f.append(_m_container("den", den_els))
+    return f
+
+
+def m_sub(base_els: list, sub_els: list):
+    s = _m_el("sSub")
+    s.append(_m_container("e", base_els))
+    s.append(_m_container("sub", sub_els))
+    return s
+
+
+def m_sup(base_els: list, sup_els: list):
+    s = _m_el("sSup")
+    s.append(_m_container("e", base_els))
+    s.append(_m_container("sup", sup_els))
+    return s
+
+
+def m_subsup(base_els: list, sub_els: list, sup_els: list):
+    s = _m_el("sSubSup")
+    s.append(_m_container("e", base_els))
+    s.append(_m_container("sub", sub_els))
+    s.append(_m_container("sup", sup_els))
+    return s
+
+
+def m_rad(content_els: list):
+    rad = _m_el("rad")
+    rad_pr = _m_el("radPr")
+    deg_hide = _m_el("degHide")
+    deg_hide.set(qn("m:val"), "1")
+    rad_pr.append(deg_hide)
+    rad.append(rad_pr)
+    rad.append(_m_el("deg"))
+    rad.append(_m_container("e", content_els))
+    return rad
+
+
+def m_acc(base_els: list, ch: str = "\u20D7"):
+    acc = _m_el("acc")
+    acc_pr = _m_el("accPr")
+    chr_el = _m_el("chr")
+    chr_el.set(qn("m:val"), ch)
+    acc_pr.append(chr_el)
+    acc.append(acc_pr)
+    acc.append(_m_container("e", base_els))
+    return acc
+
+
+def m_delim(content_els: list, beg: str = "(", end: str = ")"):
+    d = _m_el("d")
+    d_pr = _m_el("dPr")
+    b_el = _m_el("begChr")
+    b_el.set(qn("m:val"), beg)
+    e_el = _m_el("endChr")
+    e_el.set(qn("m:val"), end)
+    d_pr.append(b_el)
+    d_pr.append(e_el)
+    d.append(d_pr)
+    d.append(_m_container("e", content_els))
+    return d
+
+
+def m_cases(rows: list[tuple[list, list]]):
+    """Build a left-braced piecewise system { expr,  cond }."""
+    m = _m_el("m")
+    m_pr = _m_el("mPr")
+    mcs = _m_el("mcs")
+    mc = _m_el("mc")
+    mc_pr = _m_el("mcPr")
+    cnt = _m_el("count")
+    cnt.set(qn("m:val"), "2")
+    jc = _m_el("mcJc")
+    jc.set(qn("m:val"), "left")
+    mc_pr.append(cnt)
+    mc_pr.append(jc)
+    mc.append(mc_pr)
+    mcs.append(mc)
+    m_pr.append(mcs)
+    m.append(m_pr)
+    for expr_els, cond_els in rows:
+        mr = _m_el("mr")
+        mr.append(_m_container("e", expr_els))
+        mr.append(_m_container("e", cond_els))
+        m.append(mr)
+    return m_delim([m], beg="{", end="")
+
+
+def append_omath_line(p, elements: list) -> None:
+    omath_para = _m_el("oMathPara")
+    omath_para.append(_m_container("oMath", elements))
+    p._p.append(omath_para)
+
+
+def add_toc_field(doc: Document) -> None:
+    """Insert a native Word TOC field populated with real page numbers via Word COM."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.line_spacing = 1.35
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+
+    r_begin = p.add_run()
+    fld_begin = OxmlElement("w:fldChar")
+    fld_begin.set(qn("w:fldCharType"), "begin")
+    r_begin._r.append(fld_begin)
+
+    r_instr = p.add_run()
+    instr = OxmlElement("w:instrText")
+    instr.set(XML_SPACE, "preserve")
+    instr.text = ' TOC \\o "1-2" \\h \\z \\u '
+    r_instr._r.append(instr)
+
+    r_sep = p.add_run()
+    fld_sep = OxmlElement("w:fldChar")
+    fld_sep.set(qn("w:fldCharType"), "separate")
+    r_sep._r.append(fld_sep)
+
+    r_ph = p.add_run("Обновите оглавление в Word (F9) при открытии документа.")
+    r_ph.font.name = "Times New Roman"
+    r_ph.font.size = Pt(13)
+
+    r_end = p.add_run()
+    fld_end = OxmlElement("w:fldChar")
+    fld_end.set(qn("w:fldCharType"), "end")
+    r_end._r.append(fld_end)
 
 
 def add_body_p(doc: Document, text: str, bold_prefix: str = "", indent: bool = True) -> None:
@@ -141,13 +437,8 @@ def add_body_p(doc: Document, text: str, bold_prefix: str = "", indent: bool = T
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
     if bold_prefix:
-        rb = p.add_run(bold_prefix)
-        rb.font.name = "Times New Roman"
-        rb.font.size = Pt(14)
-        rb.bold = True
-    r = p.add_run(text)
-    r.font.name = "Times New Roman"
-    r.font.size = Pt(14)
+        add_rich_runs_docx(p, bold_prefix, font_size_pt=14, bold=True)
+    add_rich_runs_docx(p, text, font_size_pt=14)
 
 
 def add_bullet_p(doc: Document, text: str, bold_prefix: str = "") -> None:
@@ -157,97 +448,89 @@ def add_bullet_p(doc: Document, text: str, bold_prefix: str = "") -> None:
     p.paragraph_format.first_line_indent = Cm(1.25)
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
-    r0 = p.add_run("– ")
-    r0.font.name = "Times New Roman"
-    r0.font.size = Pt(14)
+    _append_styled_run(p, "– ", "Times New Roman", 14)
     if bold_prefix:
-        rb = p.add_run(bold_prefix)
-        rb.font.name = "Times New Roman"
-        rb.font.size = Pt(14)
-        rb.bold = True
-    r = p.add_run(text)
-    r.font.name = "Times New Roman"
-    r.font.size = Pt(14)
+        add_rich_runs_docx(p, bold_prefix, font_size_pt=14, bold=True)
+    add_rich_runs_docx(p, text, font_size_pt=14)
 
 
-def add_structural_heading(doc: Document, title: str, page_break: bool = True) -> None:
+def add_structural_heading(
+    doc: Document, title: str, page_break: bool = True, in_toc: bool = True
+) -> None:
     if page_break:
         doc.add_page_break()
-    p = doc.add_paragraph()
+    p = doc.add_paragraph(style="Heading 1" if in_toc else "Normal")
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.first_line_indent = Cm(0)
     p.paragraph_format.line_spacing = 1.5
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(12)
     p.paragraph_format.keep_with_next = True
-    r = p.add_run(title.upper())
-    r.font.name = "Times New Roman"
-    r.font.size = Pt(14)
-    r.bold = True
+    _append_styled_run(p, title.upper(), "Times New Roman", 14, bold=True)
 
 
-def add_chapter_heading(doc: Document, title: str, page_break: bool = True) -> None:
+def add_chapter_heading(
+    doc: Document, title: str, page_break: bool = True, in_toc: bool = True
+) -> None:
     if page_break:
         doc.add_page_break()
-    p = doc.add_paragraph()
+    p = doc.add_paragraph(style="Heading 1" if in_toc else "Normal")
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.first_line_indent = Cm(1.25)
     p.paragraph_format.line_spacing = 1.5
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(10)
     p.paragraph_format.keep_with_next = True
-    r = p.add_run(title)
-    r.font.name = "Times New Roman"
-    r.font.size = Pt(14)
-    r.bold = True
+    _append_styled_run(p, title, "Times New Roman", 14, bold=True)
 
 
-def add_sub_heading(doc: Document, title: str) -> None:
-    p = doc.add_paragraph()
+def add_sub_heading(doc: Document, title: str, in_toc: bool = True) -> None:
+    p = doc.add_paragraph(style="Heading 2" if in_toc else "Normal")
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.first_line_indent = Cm(1.25)
     p.paragraph_format.line_spacing = 1.5
     p.paragraph_format.space_before = Pt(10)
     p.paragraph_format.space_after = Pt(6)
     p.paragraph_format.keep_with_next = True
-    r = p.add_run(title)
-    r.font.name = "Times New Roman"
-    r.font.size = Pt(14)
-    r.bold = True
+    _append_styled_run(p, title, "Times New Roman", 14, bold=True)
 
 
 def add_formula(
-    doc: Document, formula_text: str, eq_num: str, where_lines: list[str] | None = None
+    doc: Document,
+    omml_lines: list[list],
+    eq_num: str,
+    where_lines: list[str] | None = None,
 ) -> None:
-    """GOST 7.32-2017 formula block: centered equation + right-aligned (X.Y) + 'где ...'."""
+    """GOST 7.32-2017 formula block: centered native Word OMML equation + right-aligned (X.Y) + 'где ...'."""
     tbl = doc.add_table(rows=1, cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     set_table_borders(tbl, border_val="none", color="FFFFFF", sz="0")
+
+    tr_pr = tbl.rows[0]._tr.get_or_add_trPr()
+    tr_pr.append(OxmlElement("w:cantSplit"))
 
     c0, c1 = tbl.rows[0].cells
     c0.width = Cm(14.5)
     c1.width = Cm(2.0)
     c0.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
     c1.vertical_anchor = WD_ALIGN_VERTICAL.CENTER
-    set_cell_margins(c0, top=40, bottom=40, left=40, right=40)
-    set_cell_margins(c1, top=40, bottom=40, left=40, right=40)
+    set_cell_margins(c0, top=60, bottom=60, left=40, right=40)
+    set_cell_margins(c1, top=60, bottom=60, left=40, right=40)
 
-    p0 = c0.paragraphs[0]
-    p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0.paragraph_format.first_line_indent = Cm(0)
-    p0.paragraph_format.line_spacing = 1.15
-    r0 = p0.add_run(formula_text)
-    r0.font.name = "Times New Roman"
-    r0.font.size = Pt(14)
-    r0.italic = True
+    for idx, line_els in enumerate(omml_lines):
+        p0 = c0.paragraphs[0] if idx == 0 else c0.add_paragraph()
+        p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p0.paragraph_format.first_line_indent = Cm(0)
+        p0.paragraph_format.line_spacing = 1.15
+        p0.paragraph_format.space_before = Pt(2)
+        p0.paragraph_format.space_after = Pt(2)
+        append_omath_line(p0, line_els)
 
     p1 = c1.paragraphs[0]
     p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     p1.paragraph_format.first_line_indent = Cm(0)
     p1.paragraph_format.line_spacing = 1.15
-    r1 = p1.add_run(f"({eq_num})")
-    r1.font.name = "Times New Roman"
-    r1.font.size = Pt(14)
+    _append_styled_run(p1, f"({eq_num})", "Times New Roman", 14)
 
     if where_lines:
         for i, wl in enumerate(where_lines):
@@ -258,9 +541,7 @@ def add_formula(
             pw.paragraph_format.space_before = Pt(0)
             pw.paragraph_format.space_after = Pt(0)
             prefix = "где " if i == 0 else ""
-            rw = pw.add_run(prefix + wl)
-            rw.font.name = "Times New Roman"
-            rw.font.size = Pt(14)
+            add_rich_runs_docx(pw, prefix + wl, font_size_pt=14)
 
 
 def add_gost_table(
@@ -278,9 +559,7 @@ def add_gost_table(
     pc.paragraph_format.space_before = Pt(8)
     pc.paragraph_format.space_after = Pt(4)
     pc.paragraph_format.keep_with_next = True
-    rc = pc.add_run(caption)
-    rc.font.name = "Times New Roman"
-    rc.font.size = Pt(14)
+    add_rich_runs_docx(pc, caption, font_size_pt=14)
 
     tbl = doc.add_table(rows=len(rows) + 1, cols=len(headers))
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -297,10 +576,7 @@ def add_gost_table(
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.first_line_indent = Cm(0)
         p.paragraph_format.line_spacing = 1.15
-        r = p.add_run(h_text)
-        r.font.name = "Times New Roman"
-        r.font.size = Pt(12)
-        r.bold = True
+        add_rich_runs_docx(p, h_text, font_size_pt=12, bold=True)
 
     for r_idx, row_vals in enumerate(rows, start=1):
         for c_idx, val in enumerate(row_vals):
@@ -313,9 +589,7 @@ def add_gost_table(
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT if c_idx == 0 else WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Cm(0)
             p.paragraph_format.line_spacing = 1.15
-            r = p.add_run(val)
-            r.font.name = "Times New Roman"
-            r.font.size = Pt(12)
+            add_rich_runs_docx(p, val, font_size_pt=12)
 
     sp = doc.add_paragraph()
     sp.paragraph_format.space_before = Pt(0)
@@ -342,14 +616,12 @@ def add_gost_figure(
     p_cap.paragraph_format.line_spacing = 1.2
     p_cap.paragraph_format.space_before = Pt(0)
     p_cap.paragraph_format.space_after = Pt(10)
-    rc = p_cap.add_run(caption)
-    rc.font.name = "Times New Roman"
-    rc.font.size = Pt(12)
+    add_rich_runs_docx(p_cap, caption, font_size_pt=12)
     return True
 
 
 def add_code_block(doc: Document, title: str, code_text: str) -> None:
-    add_sub_heading(doc, title)
+    add_sub_heading(doc, title, in_toc=False)
     for line in code_text.splitlines():
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -449,7 +721,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     rcity.font.size = Pt(14)
 
     # ==================== PAGE 2: TEAM ROSTER ====================
-    add_structural_heading(doc, "СОСТАВ КОМАНДЫ ПРОЕКТА «ЛУНА-2»", page_break=True)
+    add_structural_heading(doc, "СОСТАВ КОМАНДЫ ПРОЕКТА «ЛУНА-2»", page_break=True, in_toc=False)
     add_body_p(doc, "Учебная группа: М8О-114БВ-26. Название команды: «Луна-2». Количество участников: 4 человека.", indent=False)
     add_gost_table(
         doc,
@@ -481,45 +753,8 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
 
     # ==================== PAGE 3: TABLE OF CONTENTS ====================
-    add_structural_heading(doc, "СОДЕРЖАНИЕ", page_break=True)
-    toc_entries = [
-        ("ВВЕДЕНИЕ", ""),
-        ("1 Описание миссии «Луна-2» и архитектура ракеты-носителя", ""),
-        ("    1.1 Историческая справка о миссии «Луна-2» (1959)", ""),
-        ("    1.2 Масштабирование системы Земля–Луна в среду KSP (Кербин–Муна)", ""),
-        ("    1.3 Конструкция 3-ступенчатой ракеты-носителя и АМС в KSP", ""),
-        ("    1.4 Циклограмма полёта по этапам", ""),
-        ("2 Физическая и математическая модели полёта", ""),
-        ("    2.1 Допущения и физическая модель активного участка выведения", ""),
-        ("    2.2 Законы изменения массы, тяги ЖРД, гравитации и атмосферы Кербина", ""),
-        ("    2.3 Система дифференциальных уравнений движения в форме Коши", ""),
-        ("    2.4 Баллистическая модель перелёта к Муне и скорость соударения", ""),
-        ("    2.5 Численный алгоритм (метод RK4) и верификация программного кода", ""),
-        ("3 Программная реализация автопилота и вычислительный эксперимент в KSP", ""),
-        ("    3.1 Архитектура программного комплекса Python + kRPC", ""),
-        ("    3.2 Алгоритм управления по фазам полёта", ""),
-        ("    3.3 Хроника лётного эксперимента в Kerbal Space Program", ""),
-        ("4 Сравнительный анализ результатов и оценка погрешностей", ""),
-        ("    4.1 Сопоставление графиков математической модели и телеметрии KSP", ""),
-        ("    4.2 Сравнительный анализ трёх моделей (историческая, расчётная, KSP)", ""),
-        ("    4.3 Инженерный анализ источников погрешностей", ""),
-        ("5 Вклад и деятельность участников команды", ""),
-        ("ЗАКЛЮЧЕНИЕ", ""),
-        ("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", ""),
-        ("ПРИЛОЖЕНИЕ А — Фрагменты исходного кода программного комплекса", ""),
-        ("ПРИЛОЖЕНИЕ Б — Протокол использования инструментов ИИ и инженерной верификации", ""),
-    ]
-    for title_item, _pg in toc_entries:
-        p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.first_line_indent = Cm(0)
-        p.paragraph_format.line_spacing = 1.35
-        p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(2)
-        r = p.add_run(title_item)
-        r.font.name = "Times New Roman"
-        r.font.size = Pt(13)
-        r.bold = not title_item.startswith("    ")
+    add_structural_heading(doc, "СОДЕРЖАНИЕ", page_break=True, in_toc=False)
+    add_toc_field(doc)
 
     # ==================== INTRODUCTION ====================
     add_structural_heading(doc, "ВВЕДЕНИЕ", page_break=True)
@@ -672,7 +907,16 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "m(t) · (d v⃗ / dt) = F⃗_тяг(h) + F⃗_аэро(h, v⃗) + F⃗_тяж(h)",
+        [[
+            m_r("m"), m_delim([m_r("t")]), m_r(" · "),
+            m_frac([m_r("d"), m_acc([m_r("v")])], [m_r("d"), m_r("t")]),
+            m_r(" = "),
+            m_sub([m_acc([m_r("F")])], [m_r("тяг", normal=True)]), m_delim([m_r("h")]),
+            m_r(" + "),
+            m_sub([m_acc([m_r("F")])], [m_r("аэро", normal=True)]), m_delim([m_r("h"), m_r(", "), m_acc([m_r("v")])]),
+            m_r(" + "),
+            m_sub([m_acc([m_r("F")])], [m_r("тяж", normal=True)]), m_delim([m_r("h")]),
+        ]],
         "2.1",
         [
             "m(t) — текущая масса ракеты-носителя, кг;",
@@ -688,7 +932,18 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "ṁ_i = F_вак,i / (I_sp,вак,i · g₀)",
+        [[
+            m_sub([m_acc([m_r("m")], "\u0307")], [m_r("i")]),
+            m_r(" = "),
+            m_frac(
+                [m_sub([m_r("F")], [m_r("вак,", normal=True), m_r("i")])],
+                [
+                    m_sub([m_r("I")], [m_r("sp", normal=True), m_r(",вак,", normal=True), m_r("i")]),
+                    m_r(" · "),
+                    m_sub([m_r("g")], [m_r("0", normal=True)]),
+                ],
+            ),
+        ]],
         "2.2",
         [
             "F_вак,i — тяга двигателя i-й ступени в вакууме, Н;",
@@ -700,14 +955,62 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         doc,
         "В отличие от упрощённых одноступенчатых моделей, закон изменения массы записан кусочно с явным скачкообразным сбросом сухой массы отработавшей 1-й ступени (m_сух,1 = 5160 кг) и технологической паузой разделения Δt_разд = 0,5 с:",
     )
+    _s24 = 24
+    _s26 = 26
     add_formula(
         doc,
-        "m(t) = { M₀ − ṁ₁·t  (0 ≤ t < t₁);   M₀ − m_топл,1  (t₁ ≤ t < t₁ + Δt_разд);   M₀ − m_топл,1 − m_сух,1 − ṁ₂·(t − t₂,ст)  (t ≥ t₂,ст) }",
+        [[
+            m_r("m", sz_half_pt=_s24), m_delim([m_r("t", sz_half_pt=_s24)]), m_r(" = ", sz_half_pt=_s24),
+            m_cases([
+                (
+                    [
+                        m_sub([m_r("M", sz_half_pt=_s24)], [m_r("0", normal=True, sz_half_pt=_s24)]),
+                        m_r(" − ", sz_half_pt=_s24),
+                        m_sub([m_acc([m_r("m", sz_half_pt=_s24)], "\u0307")], [m_r("1", normal=True, sz_half_pt=_s24)]),
+                        m_r("t,   ", sz_half_pt=_s24),
+                    ],
+                    [m_r("0 ≤ t < ", sz_half_pt=_s24), m_sub([m_r("t", sz_half_pt=_s24)], [m_r("1", normal=True, sz_half_pt=_s24)]), m_r(",", sz_half_pt=_s24)],
+                ),
+                (
+                    [
+                        m_sub([m_r("M", sz_half_pt=_s24)], [m_r("0", normal=True, sz_half_pt=_s24)]),
+                        m_r(" − ", sz_half_pt=_s24),
+                        m_sub([m_r("m", sz_half_pt=_s24)], [m_r("топл,1", normal=True, sz_half_pt=_s24)]),
+                        m_r(",   ", sz_half_pt=_s24),
+                    ],
+                    [
+                        m_sub([m_r("t", sz_half_pt=_s24)], [m_r("1", normal=True, sz_half_pt=_s24)]),
+                        m_r(" ≤ t < ", sz_half_pt=_s24),
+                        m_sub([m_r("t", sz_half_pt=_s24)], [m_r("1", normal=True, sz_half_pt=_s24)]),
+                        m_r(" + Δ", sz_half_pt=_s24),
+                        m_sub([m_r("t", sz_half_pt=_s24)], [m_r("разд", normal=True, sz_half_pt=_s24)]),
+                        m_r(",", sz_half_pt=_s24),
+                    ],
+                ),
+                (
+                    [
+                        m_sub([m_r("M", sz_half_pt=_s24)], [m_r("0", normal=True, sz_half_pt=_s24)]),
+                        m_r(" − ", sz_half_pt=_s24),
+                        m_sub([m_r("m", sz_half_pt=_s24)], [m_r("топл,1", normal=True, sz_half_pt=_s24)]),
+                        m_r(" − ", sz_half_pt=_s24),
+                        m_sub([m_r("m", sz_half_pt=_s24)], [m_r("сух,1", normal=True, sz_half_pt=_s24)]),
+                        m_r(" − ", sz_half_pt=_s24),
+                        m_sub([m_acc([m_r("m", sz_half_pt=_s24)], "\u0307")], [m_r("2", normal=True, sz_half_pt=_s24)]),
+                        m_delim([
+                            m_r("t − ", sz_half_pt=_s24),
+                            m_sub([m_r("t", sz_half_pt=_s24)], [m_r("2,ст", normal=True, sz_half_pt=_s24)]),
+                        ]),
+                        m_r(",   ", sz_half_pt=_s24),
+                    ],
+                    [m_r("t ≥ ", sz_half_pt=_s24), m_sub([m_r("t", sz_half_pt=_s24)], [m_r("2,ст", normal=True, sz_half_pt=_s24)]), m_r(".", sz_half_pt=_s24)],
+                ),
+            ]),
+        ]],
         "2.3",
         [
             "M₀ = 35 140 кг — стартовая масса ракеты-носителя;",
             "t₁ = m_топл,1 / ṁ₁ = 77,25 с — расчётное время выгорания топлива 1-й ступени;",
-            "t₂,ст = t₁ + Δt_разд = 77,75 с — момент запуска 2-й ступени.",
+            "t_2,ст = t₁ + Δt_разд = 77,75 с — момент запуска 2-й ступени.",
         ],
     )
     add_body_p(
@@ -716,7 +1019,19 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "F_тяг,i(h) = F_вак,i − (F_вак,i − F_ур.м,i) · [ p(h) / p₀ ]",
+        [[
+            m_sub([m_r("F")], [m_r("тяг,", normal=True), m_r("i")]), m_delim([m_r("h")]),
+            m_r(" = "),
+            m_sub([m_r("F")], [m_r("вак,", normal=True), m_r("i")]),
+            m_r(" − "),
+            m_delim([
+                m_sub([m_r("F")], [m_r("вак,", normal=True), m_r("i")]),
+                m_r(" − "),
+                m_sub([m_r("F")], [m_r("ур.м,", normal=True), m_r("i")]),
+            ]),
+            m_r(" · "),
+            m_frac([m_r("p"), m_delim([m_r("h")])], [m_sub([m_r("p")], [m_r("0", normal=True)])]),
+        ]],
         "2.4",
         [
             "F_ур.м,i — тяга двигателя i-й ступени на уровне моря при p₀ = 101 325 Па, Н;",
@@ -729,7 +1044,14 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "F_тяж(h) = m(t) · μ_K / (R_K + h)²",
+        [[
+            m_sub([m_r("F")], [m_r("тяж", normal=True)]), m_delim([m_r("h")]),
+            m_r(" = m"), m_delim([m_r("t")]), m_r(" · "),
+            m_frac(
+                [m_sub([m_r("μ")], [m_r("K")])],
+                [m_sup([m_delim([m_sub([m_r("R")], [m_r("K")]), m_r(" + h")])], [m_r("2", normal=True)])],
+            ),
+        ]],
         "2.5",
         [
             "μ_K = G · M_K = 3,5316 · 10¹² м³/с² — гравитационный параметр Кербина;",
@@ -743,7 +1065,32 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "ρ(h) = [ p(h) · M_возд ] / [ R_газ · T(h) ],    p(h) = p_k · ( T(h) / T_k )^(−g₀ M_возд / (R_газ L_k))   (при h < 70 км),   ρ(h) = 0 (h ≥ 70 км)",
+        [
+            [
+                m_r("ρ"), m_delim([m_r("h")]), m_r(" = "),
+                m_frac(
+                    [m_r("p"), m_delim([m_r("h")]), m_sub([m_r("M")], [m_r("возд", normal=True)])],
+                    [m_sub([m_r("R")], [m_r("газ", normal=True)]), m_r("T"), m_delim([m_r("h")])],
+                ),
+                m_r("  (h < 70 "), m_r("км", normal=True), m_r("),    ρ"), m_delim([m_r("h")]),
+                m_r(" = 0  (h ≥ 70 "), m_r("км", normal=True), m_r("),"),
+            ],
+            [
+                m_r("p"), m_delim([m_r("h")]), m_r(" = "),
+                m_sub([m_r("p")], [m_r("k")]),
+                m_r(" · "),
+                m_sup(
+                    [m_delim([m_frac([m_r("T"), m_delim([m_r("h")])], [m_sub([m_r("T")], [m_r("k")])])])],
+                    [
+                        m_r("−"),
+                        m_frac(
+                            [m_sub([m_r("g")], [m_r("0", normal=True)]), m_sub([m_r("M")], [m_r("возд", normal=True)])],
+                            [m_sub([m_r("R")], [m_r("газ", normal=True)]), m_sub([m_r("L")], [m_r("k")])],
+                        ),
+                    ],
+                ),
+            ],
+        ],
         "2.6",
         [
             "M_возд = 0,0289644 кг/моль — молярная масса сухого воздуха;",
@@ -757,7 +1104,18 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "F_аэро(h, v) = (1 / 2) · C_d(M) · ρ(h) · S · v²,    S = π D² / 4 = 4,9087 м²",
+        [[
+            m_sub([m_r("F")], [m_r("аэро", normal=True)]), m_delim([m_r("h, v")]),
+            m_r(" = "),
+            m_frac([m_r("1", normal=True)], [m_r("2", normal=True)]),
+            m_r(" "),
+            m_sub([m_r("C")], [m_r("d")]), m_delim([m_r("M")]),
+            m_r(" ρ"), m_delim([m_r("h")]), m_r(" S "),
+            m_sup([m_r("v")], [m_r("2", normal=True)]),
+            m_r(",      S = "),
+            m_frac([m_r("π"), m_sup([m_r("D")], [m_r("2", normal=True)])], [m_r("4", normal=True)]),
+            m_r(" = 4,9087 "), m_sup([m_r("м", normal=True)], [m_r("2", normal=True)]),
+        ]],
         "2.7",
         [
             "C_d(M) — коэффициент лобового сопротивления (0,24 на дозвуке с ростом до 0,58 в трансзвуковом пике M ≈ 1,05 и последующим сверхзвуковым спадом);",
@@ -773,19 +1131,89 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "dh/dt = v_r ;    ds/dt = [ R_K / (R_K + h) ] · v_τ",
+        [[
+            m_frac([m_r("dh")], [m_r("dt")]), m_r(" = "), m_sub([m_r("v")], [m_r("r")]),
+            m_r(",        "),
+            m_frac([m_r("ds")], [m_r("dt")]), m_r(" = "),
+            m_frac([m_sub([m_r("R")], [m_r("K")])], [m_sub([m_r("R")], [m_r("K")]), m_r(" + h")]),
+            m_r(" · "), m_sub([m_r("v")], [m_r("τ")]),
+        ]],
         "2.8",
         None,
     )
     add_formula(
         doc,
-        "dv_r/dt = [ F_тяг(h)·sin θ(h) − F_аэро·(v_r / v) ] / m − μ_K / (R_K + h)² + [ v_τ + ω_K(R_K + h) ]² / (R_K + h)",
+        [[
+            m_frac([m_r("d", sz_half_pt=_s26), m_sub([m_r("v", sz_half_pt=_s26)], [m_r("r", sz_half_pt=_s26)])], [m_r("dt", sz_half_pt=_s26)]),
+            m_r(" = ", sz_half_pt=_s26),
+            m_frac(
+                [
+                    m_sub([m_r("F", sz_half_pt=_s26)], [m_r("тяг", normal=True, sz_half_pt=_s26)]),
+                    m_delim([m_r("h", sz_half_pt=_s26)]),
+                    m_r("sin", normal=True, sz_half_pt=_s26), m_r(" θ", sz_half_pt=_s26), m_delim([m_r("h", sz_half_pt=_s26)]),
+                    m_r(" − ", sz_half_pt=_s26),
+                    m_sub([m_r("F", sz_half_pt=_s26)], [m_r("аэро", normal=True, sz_half_pt=_s26)]),
+                    m_r(" ", sz_half_pt=_s26),
+                    m_frac([m_sub([m_r("v", sz_half_pt=_s26)], [m_r("r", sz_half_pt=_s26)])], [m_r("v", sz_half_pt=_s26)]),
+                ],
+                [m_r("m", sz_half_pt=_s26)],
+            ),
+            m_r(" − ", sz_half_pt=_s26),
+            m_frac(
+                [m_sub([m_r("μ", sz_half_pt=_s26)], [m_r("K", sz_half_pt=_s26)])],
+                [m_sup([m_delim([m_sub([m_r("R", sz_half_pt=_s26)], [m_r("K", sz_half_pt=_s26)]), m_r(" + h", sz_half_pt=_s26)])], [m_r("2", normal=True, sz_half_pt=_s26)])],
+            ),
+            m_r(" + ", sz_half_pt=_s26),
+            m_frac(
+                [
+                    m_sup(
+                        [m_delim([
+                            m_sub([m_r("v", sz_half_pt=_s26)], [m_r("τ", sz_half_pt=_s26)]),
+                            m_r(" + ", sz_half_pt=_s26),
+                            m_sub([m_r("ω", sz_half_pt=_s26)], [m_r("K", sz_half_pt=_s26)]),
+                            m_delim([m_sub([m_r("R", sz_half_pt=_s26)], [m_r("K", sz_half_pt=_s26)]), m_r(" + h", sz_half_pt=_s26)]),
+                        ])],
+                        [m_r("2", normal=True, sz_half_pt=_s26)],
+                    ),
+                ],
+                [m_sub([m_r("R", sz_half_pt=_s26)], [m_r("K", sz_half_pt=_s26)]), m_r(" + h", sz_half_pt=_s26)],
+            ),
+        ]],
         "2.9",
         None,
     )
     add_formula(
         doc,
-        "dv_τ/dt = [ F_тяг(h)·cos θ(h) − F_аэро·(v_τ / v) ] / m − (v_r · v_τ) / (R_K + h) − 2·ω_K·v_r ;    dm/dt = −ṁ_i(t)",
+        [
+            [
+                m_frac([m_r("d"), m_sub([m_r("v")], [m_r("τ")])], [m_r("dt")]),
+                m_r(" = "),
+                m_frac(
+                    [
+                        m_sub([m_r("F")], [m_r("тяг", normal=True)]),
+                        m_delim([m_r("h")]),
+                        m_r("cos", normal=True), m_r(" θ"), m_delim([m_r("h")]),
+                        m_r(" − "),
+                        m_sub([m_r("F")], [m_r("аэро", normal=True)]),
+                        m_r(" "),
+                        m_frac([m_sub([m_r("v")], [m_r("τ")])], [m_r("v")]),
+                    ],
+                    [m_r("m")],
+                ),
+                m_r(" − "),
+                m_frac(
+                    [m_sub([m_r("v")], [m_r("r")]), m_r(" "), m_sub([m_r("v")], [m_r("τ")])],
+                    [m_sub([m_r("R")], [m_r("K")]), m_r(" + h")],
+                ),
+                m_r(" − 2"), m_sub([m_r("ω")], [m_r("K")]), m_sub([m_r("v")], [m_r("r")]), m_r(","),
+            ],
+            [
+                m_frac([m_r("dm")], [m_r("dt")]),
+                m_r(" = −"),
+                m_sub([m_acc([m_r("m")], "\u0307")], [m_r("i")]),
+                m_delim([m_r("t")]),
+            ],
+        ],
         "2.10",
         [
             "v_r, v_τ — вертикальная (радиальная) и горизонтальная (трансверсальная) проекции поверхностной скорости, м/с;",
@@ -796,7 +1224,31 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "θ(h) = 90° (h ≤ 500 м);    θ(h) = 90° · [ 1 − ((h − 500) / 47 500)^0,85 ] (500 < h < 48 000 м);    θ(h) = 0° (h ≥ 48 000 м)",
+        [[
+            m_r("θ"), m_delim([m_r("h")]), m_r(" = "),
+            m_cases([
+                ([m_r("90°,", normal=True)], [m_r("h ≤ 500 "), m_r("м,", normal=True)]),
+                (
+                    [
+                        m_r("90° · ", normal=True),
+                        m_delim(
+                            [
+                                m_r("1 − ", normal=True),
+                                m_sup(
+                                    [m_delim([m_frac([m_r("h − 500")], [m_r("47 500", normal=True)])])],
+                                    [m_r("0,85", normal=True)],
+                                ),
+                            ],
+                            beg="[",
+                            end="]",
+                        ),
+                        m_r(",   "),
+                    ],
+                    [m_r("500 < h < 48 000 "), m_r("м,", normal=True)],
+                ),
+                ([m_r("0°,", normal=True)], [m_r("h ≥ 48 000 "), m_r("м.", normal=True)]),
+            ]),
+        ]],
         "2.11",
         None,
     )
@@ -812,10 +1264,36 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "v_орб = √(μ_K / r₁),    v_TLI = √[ μ_K · (2 / r₁ − 1 / a_пер) ],    Δv_TLI = v_TLI − v_орб",
+        [
+            [
+                m_sub([m_r("v")], [m_r("орб", normal=True)]),
+                m_r(" = "),
+                m_rad([m_frac([m_sub([m_r("μ")], [m_r("K")])], [m_sub([m_r("r")], [m_r("1", normal=True)])])]),
+                m_r(",      "),
+                m_sub([m_r("v")], [m_r("TLI", normal=True)]),
+                m_r(" = "),
+                m_rad([
+                    m_sub([m_r("μ")], [m_r("K")]),
+                    m_r(" · "),
+                    m_delim([
+                        m_frac([m_r("2", normal=True)], [m_sub([m_r("r")], [m_r("1", normal=True)])]),
+                        m_r(" − "),
+                        m_frac([m_r("1", normal=True)], [m_sub([m_r("a")], [m_r("пер", normal=True)])]),
+                    ]),
+                ]),
+                m_r(","),
+            ],
+            [
+                m_r("Δ"), m_sub([m_r("v")], [m_r("TLI", normal=True)]),
+                m_r(" = "),
+                m_sub([m_r("v")], [m_r("TLI", normal=True)]),
+                m_r(" − "),
+                m_sub([m_r("v")], [m_r("орб", normal=True)]),
+            ],
+        ],
         "2.12",
         [
-            f"a_пер = (r₁ + r_Муна) / 2 = {fmt_ru(bal['a_transfer_m']/1000, 1)} км — большая полуось переходного эллипса к орбите Муны (r_Муна = 12 000 км);",
+            "a_пер = (r₁ + r_Муна) / 2 = " + f"{fmt_ru(bal['a_transfer_m']/1000, 1)} км — большая полуось переходного эллипса к орбите Муны (r_Муна = 12 000 км);",
             f"v_орб = {fmt_ru(bal['v_parking_ms'], 2)} м/с — круговая скорость на опорной орбите;",
             f"Δv_TLI = {fmt_ru(bal['dv_tli_ms'], 2)} м/с — расчётный характеристический импульс отлёта к Муне.",
         ],
@@ -826,7 +1304,27 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "Δm₃ = m₀₃ · [ 1 − exp( −Δv_TLI / (I_sp,3 · g₀) ) ]",
+        [[
+            m_r("Δ"), m_sub([m_r("m")], [m_r("3", normal=True)]),
+            m_r(" = "),
+            m_sub([m_r("m")], [m_r("03", normal=True)]),
+            m_r(" · "),
+            m_delim(
+                [
+                    m_r("1 − ", normal=True),
+                    m_r("exp", normal=True),
+                    m_delim([
+                        m_r("−"),
+                        m_frac(
+                            [m_r("Δ"), m_sub([m_r("v")], [m_r("TLI", normal=True)])],
+                            [m_sub([m_r("I")], [m_r("sp,3", normal=True)]), m_r(" · "), m_sub([m_r("g")], [m_r("0", normal=True)])],
+                        ),
+                    ]),
+                ],
+                beg="[",
+                end="]",
+            ),
+        ]],
         "2.13",
         [
             f"Δm₃ = {fmt_ru(bal['stage3_fuel_tli_kg'], 1)} кг (при полном запасе топлива в баке FL-T400 2000 кг, что обеспечивает более чем двукратный резерв на коррекцию курса).",
@@ -838,7 +1336,18 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "v_уд = √( v_∞² + 2 · μ_Муна / R_Муна )",
+        [[
+            m_sub([m_r("v")], [m_r("уд", normal=True)]),
+            m_r(" = "),
+            m_rad([
+                m_subsup([m_r("v")], [m_r("∞")], [m_r("2", normal=True)]),
+                m_r(" + "),
+                m_frac(
+                    [m_r("2", normal=True), m_sub([m_r("μ")], [m_r("Муна", normal=True)])],
+                    [m_sub([m_r("R")], [m_r("Муна", normal=True)])],
+                ),
+            ]),
+        ]],
         "2.14",
         [
             f"v_∞ = {fmt_ru(bal['v_inf_mun_ms'], 2)} м/с — гиперболический избыток скорости на границе СОИ Муны;",
@@ -858,7 +1367,51 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     )
     add_formula(
         doc,
-        "y_{n+1} = y_n + (Δt / 6) · (k₁ + 2k₂ + 2k₃ + k₄),   k₁ = f(y_n),  k₂ = f(y_n + ½Δt·k₁),  k₃ = f(y_n + ½Δt·k₂),  k₄ = f(y_n + Δt·k₃)",
+        [
+            [
+                m_sub([m_r("y")], [m_r("n+1")]),
+                m_r(" = "),
+                m_sub([m_r("y")], [m_r("n")]),
+                m_r(" + "),
+                m_frac([m_r("Δt")], [m_r("6", normal=True)]),
+                m_delim([
+                    m_sub([m_r("k")], [m_r("1", normal=True)]),
+                    m_r(" + 2"), m_sub([m_r("k")], [m_r("2", normal=True)]),
+                    m_r(" + 2"), m_sub([m_r("k")], [m_r("3", normal=True)]),
+                    m_r(" + "), m_sub([m_r("k")], [m_r("4", normal=True)]),
+                ]),
+                m_r(","),
+            ],
+            [
+                m_sub([m_r("k")], [m_r("1", normal=True)]),
+                m_r(" = f"), m_delim([m_sub([m_r("y")], [m_r("n")])]),
+                m_r(",      "),
+                m_sub([m_r("k")], [m_r("2", normal=True)]),
+                m_r(" = f"), m_delim([
+                    m_sub([m_r("y")], [m_r("n")]),
+                    m_r(" + "),
+                    m_frac([m_r("Δt")], [m_r("2", normal=True)]),
+                    m_sub([m_r("k")], [m_r("1", normal=True)]),
+                ]),
+                m_r(","),
+            ],
+            [
+                m_sub([m_r("k")], [m_r("3", normal=True)]),
+                m_r(" = f"), m_delim([
+                    m_sub([m_r("y")], [m_r("n")]),
+                    m_r(" + "),
+                    m_frac([m_r("Δt")], [m_r("2", normal=True)]),
+                    m_sub([m_r("k")], [m_r("2", normal=True)]),
+                ]),
+                m_r(",      "),
+                m_sub([m_r("k")], [m_r("4", normal=True)]),
+                m_r(" = f"), m_delim([
+                    m_sub([m_r("y")], [m_r("n")]),
+                    m_r(" + Δt "),
+                    m_sub([m_r("k")], [m_r("3", normal=True)]),
+                ]),
+            ],
+        ],
         "2.15",
         None,
     )
@@ -1043,7 +1596,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         add_body_p(doc, ref, indent=False)
 
     # ==================== APPENDIX A ====================
-    add_structural_heading(doc, "ПРИЛОЖЕНИЕ А", page_break=True)
+    add_structural_heading(doc, "ПРИЛОЖЕНИЕ А — Фрагменты исходного кода программного комплекса", page_break=True)
     add_body_p(
         doc,
         "Ключевые фрагменты программного кода математической модели (решатель ОДУ в криволинейных координатах методом RK4) и автопилота kRPC приведены ниже. Полный исходный код, файл конструкции ракеты Luna2_VostokL.craft, наборы телеметрии CSV и видеоотчёт размещены в каталоге проекта Luna2-VARKT.",
@@ -1058,7 +1611,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     add_code_block(doc, "Листинг А.2 — Закон гравитационного разворота и поиск окна TLI (src/autopilot_luna2.py)", ap_excerpt)
 
     # ==================== APPENDIX B ====================
-    add_structural_heading(doc, "ПРИЛОЖЕНИЕ Б", page_break=True)
+    add_structural_heading(doc, "ПРИЛОЖЕНИЕ Б — Протокол использования инструментов ИИ и инженерной верификации", page_break=True)
     add_body_p(
         doc,
         "В соответствии с принципом инженерной ответственности инструменты генеративного ИИ использовались командой исключительно для ускорения рутинной кодогенерации (клиент-серверной обвязки kRPC, скриптов визуализации matplotlib, программной вёрстки по ГОСТ 7.32-2017 и сборки видео). Физическая постановка задачи, выбор схемы РН «Восток-Л», вывод ОДУ, проведение полётов в KSP 1.12.3, аудит телеметрии и математическая верификация каждого числа выполнялись участниками команды.",
@@ -1074,14 +1627,14 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         [
             [
                 "Верификация решателя RK4",
-                "Сравнить RK4 и метод Эйлера против эталона SciPy RK45 на сетке Δt ∈ [0,01; 1,0] с (раздел 2,5 и слайд 8)",
-                "В таблице 2,1 получено 3,037·10⁻³ м на Δt = 0,05 с, но в тексте и на слайде 8 написано «менее 10⁻⁴ м, в 10⁵ раз точнее»",
+                "Сравнить RK4 и метод Эйлера против эталона SciPy RK45 на сетке Δt ∈ [0,01; 1,0] с (раздел 2.5 и слайд 8)",
+                "В таблице 2.1 получено 3,037·10⁻³ м на Δt = 0,05 с, но в тексте и на слайде 8 написано «менее 10⁻⁴ м, в 10⁵ раз точнее»",
                 "Сверили прозу с таблицей, поправили на ~3,04 мм (≈8,6·10³ раз точнее Эйлера 26,14 м) и объяснили полку на 0,01 с изломами C_d(M) и атмосферы (adc6684)",
             ],
             [
                 "Баллистика перелёта к Муне",
                 "Сопоставить расчётный гомановский перелёт (6,45 ч) с телеметрией полёта в KSP (23,78 ч)",
-                "В таблице 4,1 оставлена заглушка «В пределах модели СОИ», а в разделе 4,3 указано, что импульс KSP «сокращает время перелёта»",
+                "В таблице 4.1 оставлена заглушка «В пределах модели СОИ», а в разделе 4.3 указано, что импульс KSP «сокращает время перелёта»",
                 "Проверили telemetry_transfer.csv: импульс TLI дан без ожидания на орбите (862 с), перехват СОИ произошёл на 1,5 витке (22,38 ч + 1,40 ч = 23,78 ч), а при v_∞ = 276,35 м/с скорость удара сошлась с СОИ < 0,7 % (adc6684)",
             ],
             [
@@ -1099,14 +1652,14 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
             [
                 "ГОСТ 7.32-2017 и слайд 6",
                 "Оформить систему ОДУ на слайде 6, схемы сил и перелёта, а также отчёт по ГОСТ",
-                "Уравнения на слайде 6 вышли текстом Consolas с переносами; на рис. 2,1 и 2,2 наехали подписи; встречались точки в числах",
+                "Уравнения на слайде 6 вышли текстом Consolas с переносами; на рис. 2.1 и 2.2 наехали подписи; встречались точки в числах",
                 "Перевели ОДУ в графику mathtext 300 DPI (slide6_ode_system.png), развели подписи, внедрили форматтер fmt_ru с запятыми и построчный вывод листингов (adc6684, 3c8883d)",
             ],
         ],
         col_widths_cm=[3.0, 4.1, 4.4, 5.0],
     )
 
-    add_sub_heading(doc, "Примеры инженерных запросов (промптов) команды")
+    add_sub_heading(doc, "Примеры инженерных запросов (промптов) команды", in_toc=False)
     for p_title, p_body in [
         (
             "Запрос 1 (аудит численных расхождений перед коммитом adc6684): ",
@@ -1130,12 +1683,68 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
     return out_docx
 
 
+def finalize_with_word_com(
+    docx_path: pathlib.Path, pdf_path: pathlib.Path, logger: logging.Logger
+) -> bool:
+    """Update Word TOC & fields and export print-ready PDF via Microsoft Word COM."""
+    word = None
+    wdoc = None
+    try:
+        import win32com.client  # type: ignore
+
+        word = win32com.client.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = 0
+        wdoc = word.Documents.Open(str(docx_path.resolve()))
+        if wdoc.TablesOfContents.Count >= 1:
+            wdoc.TablesOfContents(1).Update()
+        for toc_style, left_pt in ((-20, 0.0), (-21, 18.0)):  # wdStyleTOC1, wdStyleTOC2
+            try:
+                st = wdoc.Styles(toc_style)
+                st.ParagraphFormat.FirstLineIndent = 0
+                st.ParagraphFormat.LeftIndent = left_pt
+                st.Font.Size = 12
+                st.ParagraphFormat.LineSpacingRule = 0
+                st.ParagraphFormat.SpaceAfter = 1
+            except Exception:
+                logger.warning("Could not adjust %s style in Word COM", toc_style, exc_info=True)
+        wdoc.Fields.Update()
+        wdoc.Repaginate()
+        wdoc.Save()
+        wdoc.ExportAsFixedFormat(
+            OutputFileName=str(pdf_path.resolve()),
+            ExportFormat=17,  # wdExportFormatPDF
+        )
+        logger.info(
+            "Updated Word TOC and exported print-ready PDF to %s (%.1f KB)",
+            pdf_path,
+            pdf_path.stat().st_size / 1024.0,
+        )
+        return True
+    except Exception:
+        logger.warning("Word COM finalization/PDF export failed", exc_info=True)
+        return False
+    finally:
+        if wdoc is not None:
+            try:
+                wdoc.Close(False)
+            except Exception:
+                logger.warning("Failed to close Word document cleanly", exc_info=True)
+        if word is not None:
+            try:
+                word.Quit(False)
+            except Exception:
+                logger.warning("Failed to quit Word COM instance cleanly", exc_info=True)
+
+
 def main() -> None:
     t0 = time.perf_counter()
     project_dir = pathlib.Path(__file__).resolve().parent.parent
     logger = setup_logging(project_dir)
     logger.info("Starting generate_report_docx in %s", project_dir)
     out_docx = build_report(project_dir, logger)
+    out_pdf = out_docx.with_suffix(".pdf")
+    finalize_with_word_com(out_docx, out_pdf, logger)
     logger.info("Finished generate_report_docx in %.2f s -> %s", time.perf_counter() - t0, out_docx)
 
 
