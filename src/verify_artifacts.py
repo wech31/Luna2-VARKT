@@ -118,7 +118,7 @@ def main() -> None:
                 r"|\b(?:Luna2_VostokL|probeCoreSphere_v2|probeCoreHex_v2|fmt_ru|fmt_sci_ru|ejectionForce|AI_Usage_Log)\b"
             )
             math_sub_re = re.compile(
-                r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
+                r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|d[emv]\u20D7?|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
             )
             raw_underscores: list[str] = []
             dangling_fig_re = re.compile(

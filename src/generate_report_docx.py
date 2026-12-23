@@ -27,7 +27,7 @@ _PROTECTED_RE = re.compile(
     r"|\b(?:Luna2_VostokL|probeCoreSphere_v2|probeCoreHex_v2|fmt_ru|fmt_sci_ru|ejectionForce|AI_Usage_Log)\b"
 )
 _MATH_SUB_RE = re.compile(
-    r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
+    r"(?<![A-Za-zА-Яа-яЁё0-9_])(Δ[vtm]|d[emv]\u20D7?|[A-Za-zА-Яа-яЁёμωφρθαṁ]\u20D7?)_([A-Za-zА-Яа-яЁё0-9∞Στ]+(?:[.,][A-Za-zА-Яа-яЁё0-9]+)*)"
 )
 
 
@@ -248,7 +248,11 @@ def _emit_math_sub_segment(
         sub_tok = m.group(2)
         if base_tok.endswith("\u20D7"):
             sz_hp = int(round(font_size_pt * 2))
-            base_char = base_tok[:-1]
+            if len(base_tok) == 3 and base_tok[0] == "d":
+                _append_styled_run(p, "d", font_name, font_size_pt, bold=bold, italic=italic)
+                base_char = base_tok[1]
+            else:
+                base_char = base_tok[:-1]
             p._p.append(
                 _m_container(
                     "oMath",
@@ -669,17 +673,16 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
 
     doc = configure_gost_document()
 
-    # ==================== PAGE 1: TITLE PAGE ====================
+    # ==================== PAGE 1: OFFICIAL MAI GOST 7.32-2017 TITLE PAGE ====================
     title_lines = [
-        ("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ", True, 12, 0),
-        ("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ ОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ", False, 11, 2),
-        ("«МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ", True, 13, 0),
-        ("(НАЦИОНАЛЬНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ УНИВЕРСИТЕТ)»", True, 13, 14),
-        ("Институт № 8 «Компьютерные науки и прикладная математика»", True, 13, 2),
-        ("Кафедра 806 «Вычислительная математика и программирование»", True, 13, 44),
-        ("ОТЧЁТ ПО ПРОЕКТНОЙ РАБОТЕ", True, 16, 8),
-        ("по дисциплине «Введение в авиационную и ракетно-космическую технику»", False, 14, 6),
-        ("на тему: «Моделирование миссии автоматической межпланетной станции «Луна-2»»", True, 15, 36),
+        ("Министерство науки и высшего образования Российской Федерации", False, 12, 2),
+        ("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ АВТОНОМНОЕ ОБРАЗОВАТЕЛЬНОЕ", False, 11, 0),
+        ("УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ", False, 11, 2),
+        ("«МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ", True, 12, 0),
+        ("(НАЦИОНАЛЬНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ УНИВЕРСИТЕТ)»", True, 12, 0),
+        ("(МАИ)", True, 12, 8),
+        ("Институт № 8 «Компьютерные науки и прикладная математика»", False, 12, 2),
+        ("Кафедра 806 «Вычислительная математика и программирование»", False, 12, 14),
     ]
     for txt, is_bold, sz, after_pt in title_lines:
         p = doc.add_paragraph()
@@ -693,48 +696,88 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         r.font.size = Pt(sz)
         r.bold = is_bold
 
-    # Right-aligned student & supervisor block
-    meta_lines = [
-        ("Команда: ", "«Луна-2»"),
-        ("Группа: ", "М8О-114БВ-26"),
-        ("Выполнили студенты: ", ""),
-        ("", "Атмаджев Константин Николаевич"),
-        ("", "Карпухин Константин Сергеевич"),
-        ("", "Сероштан Глеб Павлович"),
-        ("", "Шаповалов Николай Юрьевич"),
-        ("Руководитель проекта: ", "Тимохин Максим Юрьевич"),
-        ("Оценка: ", "_____________________"),
-        ("Дата защиты: ", "«____» декабря 2026 г."),
-        ("Подпись преподавателя: ", "_____________________"),
+    p_udk = doc.add_paragraph()
+    p_udk.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p_udk.paragraph_format.first_line_indent = Cm(0)
+    p_udk.paragraph_format.line_spacing = 1.15
+    p_udk.paragraph_format.space_before = Pt(4)
+    p_udk.paragraph_format.space_after = Pt(22)
+    r_udk = p_udk.add_run("УДК 629.78")
+    r_udk.font.name = "Times New Roman"
+    r_udk.font.size = Pt(13)
+
+    report_title_lines = [
+        ("ОТЧЁТ", True, 15, 2),
+        ("О ПРОЕКТНОЙ РАБОТЕ", True, 14, 8),
+        ("по дисциплине «Введение в авиационную и ракетно-космическую технику»", False, 13, 10),
+        ("«Моделирование миссии автоматической межпланетной станции «Луна-2»»", True, 14, 24),
     ]
-    for bold_part, rest_part in meta_lines:
+    for txt, is_bold, sz, after_pt in report_title_lines:
         p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.left_indent = Cm(6.2)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.first_line_indent = Cm(0)
-        p.paragraph_format.line_spacing = 1.25
+        p.paragraph_format.line_spacing = 1.15
         p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(4 if bold_part else 1)
-        if bold_part:
-            rb = p.add_run(bold_part)
-            rb.font.name = "Times New Roman"
-            rb.font.size = Pt(13)
-            rb.bold = True
-        rr = p.add_run(rest_part)
-        rr.font.name = "Times New Roman"
-        rr.font.size = Pt(13)
+        p.paragraph_format.space_after = Pt(after_pt)
+        r = p.add_run(txt)
+        r.font.name = "Times New Roman"
+        r.font.size = Pt(sz)
+        r.bold = is_bold
+
+    # Официальная таблица подписей без рамок
+    sig_tbl = doc.add_table(rows=7, cols=3)
+    sig_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(sig_tbl, border_val="none", color="FFFFFF", sz="0")
+    sig_widths = [Cm(7.0), Cm(4.3), Cm(5.2)]
+    sig_rows_data = [
+        ("", "Подпись", "Инициалы, фамилия"),
+        ("Руководитель проекта,\nканд. физ.-мат. наук, доцент", "_________________", "М. Ю. Тимохин"),
+        ("Исполнители\nГруппа М8О-114БВ-26", "_________________", "К. Н. Атмаджев"),
+        ("", "_________________", "К. С. Карпухин"),
+        ("", "_________________", "Г. П. Сероштан"),
+        ("", "_________________", "Н. Ю. Шаповалов"),
+        ("", "", ""),
+    ]
+    for r_i, (c_left, c_mid, c_right) in enumerate(sig_rows_data):
+        tr_pr = sig_tbl.rows[r_i]._tr.get_or_add_trPr()
+        tr_pr.append(OxmlElement("w:cantSplit"))
+        for c_i, val in enumerate((c_left, c_mid, c_right)):
+            cell = sig_tbl.rows[r_i].cells[c_i]
+            cell.width = sig_widths[c_i]
+            cell.vertical_anchor = WD_ALIGN_VERTICAL.BOTTOM
+            set_cell_margins(cell, top=35, bottom=35, left=30, right=30)
+            p = cell.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER if c_i == 1 else WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.first_line_indent = Cm(0)
+            p.paragraph_format.line_spacing = 1.15
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            r = p.add_run(val)
+            r.font.name = "Times New Roman"
+            r.font.size = Pt(12.5)
+
+    p_eval = doc.add_paragraph()
+    p_eval.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p_eval.paragraph_format.first_line_indent = Cm(0)
+    p_eval.paragraph_format.line_spacing = 1.15
+    p_eval.paragraph_format.space_before = Pt(16)
+    p_eval.paragraph_format.space_after = Pt(28)
+    r_ev = p_eval.add_run("Оценка _______________________      Дата «____» декабря 2026 г.")
+    r_ev.font.name = "Times New Roman"
+    r_ev.font.size = Pt(13)
 
     p_city = doc.add_paragraph()
     p_city.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_city.paragraph_format.first_line_indent = Cm(0)
-    p_city.paragraph_format.space_before = Pt(44)
-    rcity = p_city.add_run("Москва, 2026")
+    p_city.paragraph_format.space_before = Pt(6)
+    p_city.paragraph_format.space_after = Pt(0)
+    rcity = p_city.add_run("Москва 2026")
     rcity.font.name = "Times New Roman"
-    rcity.font.size = Pt(14)
+    rcity.font.size = Pt(13)
 
-    # ==================== PAGE 2: TEAM ROSTER ====================
-    add_structural_heading(doc, "СОСТАВ КОМАНДЫ ПРОЕКТА «ЛУНА-2»", page_break=True, in_toc=False)
-    add_body_p(doc, "Учебная группа: М8О-114БВ-26. Название команды: «Луна-2». Количество участников: 4 человека.", indent=False)
+    # ==================== PAGE 2: СПИСОК ИСПОЛНИТЕЛЕЙ ====================
+    add_structural_heading(doc, "СПИСОК ИСПОЛНИТЕЛЕЙ", page_break=True, in_toc=True)
+    add_body_p(doc, "Учебная группа: М8О-114БВ-26. Команда: «Луна-2». Количество участников: 4 человека.", indent=False)
     add_gost_table(
         doc,
         "Таблица 0.1 — Распределение ролей и зон ответственности участников команды",
@@ -764,9 +807,64 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         col_widths_cm=[4.5, 4.2, 7.8],
     )
 
-    # ==================== PAGE 3: TABLE OF CONTENTS ====================
+    # ==================== PAGE 3: РЕФЕРАТ ====================
+    add_structural_heading(doc, "РЕФЕРАТ", page_break=True, in_toc=True)
+    add_body_p(doc, "Отчёт 39 с., 13 рис., 5 табл., 11 источников, 2 прил.", indent=False)
+    add_body_p(
+        doc,
+        "ЛУНА-2, ВОСТОК-Л, KERBAL SPACE PROGRAM, КЕРБИН, МУНА, kRPC, ФИЗИКО-МАТЕМАТИЧЕСКАЯ МОДЕЛЬ, МЕТОД ЭЙЛЕРА, ТЕЛЕМЕТРИЯ.",
+        indent=False,
+    )
+    add_body_p(
+        doc,
+        "Объект работы — полёт трёхступенчатой ракеты-носителя «Восток-Л» с автоматической межпланетной станцией «Луна-2» в симуляторе Kerbal Space Program (KSP 1.12.3). Цель проекта — воспроизвести историческую миссию «Луна-2» (1959) с автоматическим управлением на Python через библиотеку kRPC, разработать физико-математическую модель движения и сопоставить расчёт с телеметрией KSP.",
+    )
+    add_body_p(
+        doc,
+        "Модель активного участка выведения (0–98,58 с) построена в криволинейных координатах вращающегося Кербина с учётом изменения массы, высотной тяги ЖРД, барометрической атмосферы (до 70 км) и переменного коэффициента сопротивления C_d(M). Интегрирование выполнено явным методом Эйлера с выбранным шагом Δt = 0,05 с (время расчёта на Python около 6,6 мс). Перелёт к Муне и скорость удара оценены по интегралу энергии и формуле Циолковского.",
+    )
+    add_body_p(
+        doc,
+        f"В результате автоматизированного пуска в KSP ракета вышла на опорную орбиту ~86,3 × 82,2 км, выполнила перелётный импульс TLI (854,0 м/с) и достигла поверхности Муны со скоростью 846,8 м/с (расхождение на MECO с расчётной моделью составило {fmt_ru(asc['altitude_m']['rel_end_err_pct'], 2)} % по высоте, {fmt_ru(asc['surface_speed_ms']['rel_end_err_pct'], 2)} % по скорости и {fmt_ru(asc['mass_kg']['rel_end_err_pct'], 2)} % по массе).",
+    )
+
+    # ==================== PAGE 4: СОДЕРЖАНИЕ ====================
     add_structural_heading(doc, "СОДЕРЖАНИЕ", page_break=True, in_toc=False)
     add_toc_field(doc)
+
+    # ==================== PAGE 5: ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ ====================
+    add_structural_heading(doc, "ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ", page_break=True, in_toc=True)
+    abbr_tbl = doc.add_table(rows=11, cols=2)
+    abbr_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    set_table_borders(abbr_tbl, border_val="none", color="FFFFFF", sz="0")
+    abbr_items = [
+        ("ВАРКТ", "Введение в авиационную и ракетно-космическую технику"),
+        ("KSP", "Kerbal Space Program (космический симулятор)"),
+        ("kRPC", "библиотека удалённого управления KSP из программ на Python"),
+        ("РН", "ракета-носитель"),
+        ("АМС", "автоматическая межпланетная станция"),
+        ("ЖРД", "жидкостный ракетный двигатель"),
+        ("MECO", "Main Engine Cutoff — отсечка маршевых двигателей выведения"),
+        ("TLI", "Trans-Lunar Injection — импульс перехода на траекторию перелёта к Муне"),
+        ("СОИ", "сфера действия (гравитационного влияния) небесного тела"),
+        ("ОДУ", "обыкновенные дифференциальные уравнения"),
+        ("NRMSE", "нормированная среднеквадратическая ошибка"),
+    ]
+    for r_i, (abbr, desc) in enumerate(abbr_items):
+        c0 = abbr_tbl.rows[r_i].cells[0]
+        c1 = abbr_tbl.rows[r_i].cells[1]
+        c0.width = Cm(3.2)
+        c1.width = Cm(13.3)
+        set_cell_margins(c0, top=40, bottom=40, left=20, right=40)
+        set_cell_margins(c1, top=40, bottom=40, left=20, right=20)
+        p0 = c0.paragraphs[0]
+        p0.paragraph_format.first_line_indent = Cm(0)
+        p0.paragraph_format.line_spacing = 1.3
+        add_rich_runs_docx(p0, abbr, font_size_pt=14, bold=True)
+        p1 = c1.paragraphs[0]
+        p1.paragraph_format.first_line_indent = Cm(0)
+        p1.paragraph_format.line_spacing = 1.3
+        add_rich_runs_docx(p1, desc, font_size_pt=14)
 
     # ==================== INTRODUCTION ====================
     add_structural_heading(doc, "ВВЕДЕНИЕ", page_break=True)
@@ -1032,16 +1130,20 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
                 m_frac([m_r("1", normal=True)], [m_r("2", normal=True)]),
                 m_r(" "), m_sub([m_r("C")], [m_r("d")]), m_delim([m_r("M")]), m_r(" ρ"), m_delim([m_r("h")]),
                 m_r(" S "), m_sup([m_r("v")], [m_r("2", normal=True)]),
-                m_r(",        S = "),
+                m_r(","),
+            ],
+            [
+                m_r("S = "),
                 m_frac([m_r("π"), m_sup([m_r("D")], [m_r("2", normal=True)])], [m_r("4", normal=True)]),
                 m_r(" = 4,9087 "), m_sup([m_r("м", normal=True)], [m_r("2", normal=True)]),
                 m_r(",        M = "), m_frac([m_r("v")], [m_sub([m_r("a")], [m_r("зв", normal=True)])]),
+                m_r(","),
             ],
             [
                 m_sub([m_r("C")], [m_r("d")]), m_delim([m_r("M")]), m_r(" = "),
                 m_cases([
                     ([m_r("0,24", normal=True)], [m_r("M < 0,75", normal=True)]),
-                    ([m_r("0,24 + 0,34·x", normal=True), m_sup([m_r("")], [m_r("2", normal=True)]), m_delim([m_r("3 − 2x", normal=True)]), m_r(",  x = ", normal=True), m_frac([m_r("M − 0,75", normal=True)], [m_r("0,30", normal=True)])], [m_r("0,75 ≤ M < 1,05", normal=True)]),
+                    ([m_r("0,24 + 0,34·", normal=True), m_sup([m_r("x")], [m_r("2", normal=True)]), m_delim([m_r("3 − 2x", normal=True)]), m_r(",  x = ", normal=True), m_frac([m_r("M − 0,75", normal=True)], [m_r("0,30", normal=True)])], [m_r("0,75 ≤ M < 1,05", normal=True)]),
                     ([m_r("0,58 − 0,26·", normal=True), m_sup([m_delim([m_frac([m_r("M − 1,05", normal=True)], [m_r("1,15", normal=True)])])], [m_r("0,7", normal=True)])], [m_r("1,05 ≤ M < 2,2", normal=True)]),
                     ([m_r("max", normal=True), m_delim([m_r("0,216;  0,22 + ", normal=True), m_frac([m_r("0,14", normal=True)], [m_rad([m_sup([m_r("M")], [m_r("2", normal=True)]), m_r(" − 1", normal=True)])])])], [m_r("M ≥ 2,2", normal=True)]),
                 ]),
@@ -1062,7 +1164,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         doc,
         [[
             m_cases([
-                ([m_frac([m_r("dh")], [m_r("dt")]), m_r(" = "), m_sub([m_r("v")], [m_r("r")]), m_r(",        "), m_frac([m_r("ds")], [m_r("dt")]), m_r(" = "), m_frac([m_sub([m_r("R")], [m_r("K")])], [m_r("r")]), m_r(" "), m_sub([m_r("v")], [m_r("τ")]), m_r(",        "), m_frac([m_r("dm")], [m_r("dt")]), m_r(" = −"), m_acc([m_r("m")], "\u0307")], [m_r("r = R"), m_sub([m_r("")], [m_r("K")]), m_r(" + h")]),
+                ([m_frac([m_r("dh")], [m_r("dt")]), m_r(" = "), m_sub([m_r("v")], [m_r("r")]), m_r(",        "), m_frac([m_r("ds")], [m_r("dt")]), m_r(" = "), m_frac([m_sub([m_r("R")], [m_r("K")])], [m_r("r")]), m_r(" "), m_sub([m_r("v")], [m_r("τ")]), m_r(",        "), m_frac([m_r("dm")], [m_r("dt")]), m_r(" = −"), m_acc([m_r("m")], "\u0307")], [m_r("r = "), m_sub([m_r("R")], [m_r("K")]), m_r(" + h")]),
                 ([m_frac([m_r("d"), m_sub([m_r("v")], [m_r("r")])], [m_r("dt")]), m_r(" = "), m_frac([m_sub([m_r("F")], [m_r("тяг", normal=True)]), m_r("sin", normal=True), m_r(" θ − "), m_sub([m_r("F")], [m_r("сопр", normal=True)]), m_r(" "), m_frac([m_sub([m_r("v")], [m_r("r")])], [m_r("v")])], [m_r("m")]), m_r(" − "), m_frac([m_sub([m_r("μ")], [m_r("K")])], [m_sup([m_r("r")], [m_r("2", normal=True)])]), m_r(" + "), m_frac([m_sup([m_delim([m_sub([m_r("v")], [m_r("τ")]), m_r(" + "), m_sub([m_r("ω")], [m_r("K")]), m_r(" r")])], [m_r("2", normal=True)])], [m_r("r")])], [m_r("радиальное")]),
                 ([m_frac([m_r("d"), m_sub([m_r("v")], [m_r("τ")])], [m_r("dt")]), m_r(" = "), m_frac([m_sub([m_r("F")], [m_r("тяг", normal=True)]), m_r("cos", normal=True), m_r(" θ − "), m_sub([m_r("F")], [m_r("сопр", normal=True)]), m_r(" "), m_frac([m_sub([m_r("v")], [m_r("τ")])], [m_r("v")])], [m_r("m")]), m_r(" − "), m_frac([m_sub([m_r("v")], [m_r("r")]), m_sub([m_r("v")], [m_r("τ")])], [m_r("r")]), m_r(" − 2"), m_sub([m_r("ω")], [m_r("K")]), m_sub([m_r("v")], [m_r("r")])], [m_r("касательное")]),
             ]),
@@ -1298,7 +1400,7 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
         f"Расхождение между расчётной моделью и симулятором KSP на участке выведения составляет {fmt_ru(asc['altitude_m']['rel_end_err_pct'], 2)} % по высоте, {fmt_ru(asc['surface_speed_ms']['rel_end_err_pct'], 2)} % по скорости и {fmt_ru(asc['mass_kg']['rel_end_err_pct'], 2)} % по массе и объясняется четырьмя физическими причинами:",
     )
     for err_title, err_desc in [
-        ("Упрощённая барометрическая атмосфера и постоянная скорость звука: ", "в модели плотность убывает по одной экспоненте ρ₀·e^(−h/H) (H = 5600 м), а скорость звука принята постоянной a_зв = 340 м/с. В KSP температура воздуха меняется слоями и падает на высотах 10–25 км, поэтому скорость звука там ниже (~295 м/с), волновой кризис наступает раньше, а пик сопротивления достигает ~110 кН против ~70 кН в модели."),
+        ("Упрощённая барометрическая атмосфера и постоянная скорость звука: ", "в модели плотность убывает по одной экспоненте ρ₀·exp(−h/H) (H = 5600 м), а скорость звука принята постоянной a_зв = 340 м/с. В KSP температура воздуха меняется слоями и падает на высотах 10–25 км, поэтому скорость звука там ниже (~295 м/с), волновой кризис наступает раньше, а пик сопротивления достигает ~110 кН против ~70 кН в модели."),
         ("Приближённый коэффициент C_d(M) для единого корпуса: ", "наша формула (2.6) описывает гладкую аппроксимацию обтекания цилиндра диаметром 2,5 м, тогда как KSP суммирует аэродинамические кубы каждой отдельной детали ракеты и переходников."),
         ("Инерционность автопилота и качания сопла ЖРД: ", "реальная ракета в KSP отслеживает программный угол θ(h) с небольшим динамическим запаздыванием в 1–2° (что видно на графике тангажа рисунка 4.1)."),
         ("Встреча с Муной на втором витке перелёта: ", f"расчётные {fmt_ru(bal['t_to_impact_est_hours'], 2)} ч соответствуют старту строго в идеальное окно (φ = {fmt_ru(bal['phase_lead_deg'], 1)}°). В KSP импульс TLI ({fmt_ru(dv_tli_k, 1)} м/с) был дан сразу на первом витке (t = 862 с), поэтому станция сделала 1,5 оборота до встречи с Муной ({fmt_ru(t_tr_k_h, 2)} ч), а скорость удара совпала с расчётом лучше 0,8 %."),
@@ -1480,6 +1582,8 @@ def finalize_with_word_com(
                 logger.warning("Could not adjust %s style in Word COM", toc_style, exc_info=True)
         wdoc.Fields.Update()
         wdoc.Repaginate()
+        total_pages = wdoc.ComputeStatistics(2)  # wdStatisticPages
+        logger.info("Total pages after Word Repaginate: %d", total_pages)
         logger.info("Saving updated DOCX via Word COM...")
         wdoc.Save()
         logger.info("Exporting PDF via Word COM: %s", pdf_path)
