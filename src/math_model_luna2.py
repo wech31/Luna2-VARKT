@@ -1,9 +1,11 @@
-"""Упрощённая физмодель миссии «Луна-2» для 1-го курса (метод Эйлера).
+"""Физмодель миссии «Луна-2» («золотая середина» для 1-го курса, метод Эйлера).
 
 Что внутри:
 - барометрическая атмосфера Кербина (0-70 км, шкала высот H = 5600 м);
+- переменный коэффициент сопротивления C_d(M) с волновым кризисом на 340 м/с;
+- криволинейные координаты вращающегося Кербина (h, s, v_r, v_tau, m);
 - зависимость тяги ЖРД от высоты и ступенчатый сброс массы m(t);
-- расчёт траектории выведения по 2-му закону Ньютона методом Эйлера (dt = 0,05 с);
+- расчёт траектории выведения методом Эйлера (dt = 0,05 с);
 - замер времени работы программы (мс) и подбор шага;
 - баллистический расчёт перелёта к Муне и скорости удара;
 - построение графиков (300 DPI) для отчёта и презентации.
@@ -29,6 +31,7 @@ LOGGER_NAME = "math_model_luna2"
 # Физические константы Кербина и Муны (из игры KSP)
 R_KERBIN = 600_000.0
 MU_KERBIN = 3.5316e12
+OMEGA_KERBIN = 2.0 * math.pi / 21549.425  # угловая скорость вращения Кербина (~2.9157e-4 рад/с)
 R_MUN = 200_000.0
 MU_MUN = 6.5138398e10
 R_MUN_ORBIT = 12_000_000.0
@@ -39,7 +42,7 @@ P0_KERBIN = 101_325.0
 RHO0_KERBIN = 1.225
 H_SCALE_KERBIN = 5600.0
 H_ATM_MAX = 70_000.0
-CD_CONST = 0.40
+A_SOUND = 340.0  # скорость звука для оценки числа Маха M = v / a_зв
 
 
 def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
@@ -106,11 +109,11 @@ def simulate_ascent(
         float(specs["stage2"]["engine"]["mdot_kg_s"]),
     )
 
-    # Начальные значения: высота h, дальность x, скорости vy/vx, масса m, время t
-    h, x, vy, vx, m, t = h0, 0.0, 0.0, 0.0, m0, 0.0
+    # Начальные значения: высота h, дальность по дуге s, скорости vr/vtau, масса m, время t
+    h, s, vr, vtau, m, t = h0, 0.0, 0.0, 0.0, m0, 0.0
     stage1_dropped = False
-    t_list, h_list, x_list = [t], [h], [x]
-    vy_list, vx_list, v_list, m_list = [vy], [vx], [0.0], [m]
+    t_list, h_list, s_list = [t], [h], [s]
+    vr_list, vtau_list, v_list, m_list = [vr], [vtau], [0.0], [m]
     thrust_list, drag_list, rho_list = [f1_sl], [0.0], [RHO0_KERBIN]
 
     while t < t_end - 1e-12:
@@ -128,40 +131,56 @@ def simulate_ascent(
                 stage1_dropped = True
             f_vac, f_sl, mdot = f2_vac, f2_sl, mdot2
 
-        # Плотность и давление воздуха (выше 70 км вакуум)
+        # Плотность и давление воздуха по барометрической формуле (выше 70 км вакуум)
         if h < H_ATM_MAX:
             ex = math.exp(-max(0.0, h) / H_SCALE_KERBIN)
             p_atm, rho = P0_KERBIN * ex, RHO0_KERBIN * ex
         else:
             p_atm, rho = 0.0, 0.0
 
-        # Силы: тяга с учётом высоты, сопротивление воздуха и гравитация
+        # Тяга ЖРД с учётом внешнего давления
         f_thrust = f_vac - (f_vac - f_sl) * (p_atm / P0_KERBIN) if f_vac > 0.0 else 0.0
-        v = math.hypot(vy, vx)
-        f_drag = 0.5 * CD_CONST * rho * area_s * v * v
+        v = math.hypot(vr, vtau)
+
+        # Меняющийся коэффициент лобового сопротивления C_d(M) (волновой кризис около 340 м/с)
+        mach = v / A_SOUND
+        if mach < 0.75:
+            cd = 0.24
+        elif mach < 1.05:
+            x = (mach - 0.75) / 0.30
+            cd = 0.24 + 0.34 * (x * x * (3.0 - 2.0 * x))
+        elif mach < 2.2:
+            x = (mach - 1.05) / 1.15
+            cd = 0.58 - 0.26 * (x ** 0.7)
+        else:
+            cd = max(0.24 * 0.9, 0.22 + 0.14 / math.sqrt(mach * mach - 1.0))
+
+        f_drag = 0.5 * cd * rho * area_s * v * v
         theta = target_pitch_rad(h, gt_cfg)
-        g_local = MU_KERBIN / ((R_KERBIN + max(0.0, h)) ** 2)
 
-        # Проекции ускорения по 2-му закону Ньютона
-        dir_y = vy / v if v > 1e-4 else 0.0
-        dir_x = vx / v if v > 1e-4 else 0.0
-        ay = (f_thrust * math.sin(theta) - f_drag * dir_y) / m - g_local
-        ax = (f_thrust * math.cos(theta) - f_drag * dir_x) / m
+        # Дифференциальные уравнения в криволинейных координатах вращающегося Кербина
+        r = R_KERBIN + max(0.0, h)
+        dir_r = vr / v if v > 1e-4 else 0.0
+        dir_tau = vtau / v if v > 1e-4 else 0.0
 
-        # Шаг метода Эйлера
-        vy += ay * step
-        vx += ax * step
-        h += vy * step
-        x += vx * step
+        a_centrifugal = ((vtau + OMEGA_KERBIN * r) ** 2) / r
+        dvr_dt = (f_thrust * math.sin(theta) - f_drag * dir_r) / m - (MU_KERBIN / (r * r)) + a_centrifugal
+        dvtau_dt = (f_thrust * math.cos(theta) - f_drag * dir_tau) / m - (vr * vtau) / r - 2.0 * OMEGA_KERBIN * vr
+
+        # Шаг метода Эйлера (dt = 0,05 с)
+        vr += dvr_dt * step
+        vtau += dvtau_dt * step
+        h += vr * step
+        s += (R_KERBIN / r) * vtau * step
         m -= mdot * step
         t += step
 
         t_list.append(t)
         h_list.append(h)
-        x_list.append(x)
-        vy_list.append(vy)
-        vx_list.append(vx)
-        v_list.append(math.hypot(vy, vx))
+        s_list.append(s)
+        vr_list.append(vr)
+        vtau_list.append(vtau)
+        v_list.append(math.hypot(vr, vtau))
         m_list.append(m)
         thrust_list.append(f_thrust)
         drag_list.append(f_drag)
@@ -171,9 +190,9 @@ def simulate_ascent(
     return {
         "t": np.array(t_list),
         "h": np.array(h_list),
-        "x": np.array(x_list),
-        "vy": np.array(vy_list),
-        "vx": np.array(vx_list),
+        "s": np.array(s_list),
+        "vr": np.array(vr_list),
+        "vtau": np.array(vtau_list),
         "v_surf": np.array(v_list),
         "m": np.array(m_list),
         "thrust": np.array(thrust_list),
@@ -289,14 +308,23 @@ def compute_comparison_metrics(
     m_m_end, m_k_end = float(model["m"][-1]), float(df_ksp["mass_kg"].iloc[-1])
 
     t1_m = float(specs["stage1"]["burn_time_s"])
-    idx_sep = int(np.argmin(np.abs(df_ksp["stage"].values - 1)))
-    t1_k = float(df_ksp["time_s"].iloc[idx_sep])
+    events = mission_summary.get("events", {})
+    s1_ev_k = events.get("stage1_burnout", {})
+    if "time_s" in s1_ev_k:
+        t1_k = float(s1_ev_k["time_s"])
+    else:
+        idx_next = np.where(df_ksp["stage"].values > 1)[0]
+        t1_k = float(df_ksp["time_s"].iloc[int(idx_next[0])]) if len(idx_next) else 77.26
 
-    tli_burn = mission_summary.get("tli_burn", {}).get("burn", {})
-    mun_imp = mission_summary.get("mun_impact", {})
+    park = events.get("parking_orbit", {})
+    tli_ev = events.get("tli_burn", {})
+    tli_burn = tli_ev.get("burn", {})
+    mun_imp = events.get("mun_impact", {})
     dv_tli_k = float(tli_burn.get("dv_planned_ms") or 854.0)
     v_imp_k = float(mun_imp.get("impact_orbital_speed_ms") or 846.78)
     v_inf_k = float(mun_imp.get("v_inf_measured_ms") or 276.35)
+    t_tr_k_h = float(mun_imp.get("transfer_time_hours") or 23.784)
+    t_soi_entry_h = float(mun_imp.get("t_soi_entry_hours") or (t_tr_k_h - 1.40))
     v_imp_theo_soi = math.sqrt(v_inf_k ** 2 + 2.0 * MU_MUN / R_MUN)
 
     return {
@@ -327,10 +355,10 @@ def compute_comparison_metrics(
         },
         "ballistics_mun": ballistics,
         "ksp_mun_results": {
-            "parking_orbit": mission_summary.get("parking_orbit", {}),
-            "tli_burn": mission_summary.get("tli_burn", {}),
+            "parking_orbit": park,
+            "tli_burn": tli_ev,
             "mun_impact": mun_imp,
-            "t_soi_entry_hours": round(float(mun_imp.get("transfer_time_hours") or 23.78) - 1.40, 2),
+            "t_soi_entry_hours": round(t_soi_entry_h, 2),
             "dv_tli_rel_err_pct": round(rel_err(ballistics["dv_tli_ms"], dv_tli_k), 2),
             "v_impact_rel_err_pct": round(rel_err(v_imp_theo_soi, v_imp_k), 2),
             "v_impact_theoretical_from_soi_ms": round(v_imp_theo_soi, 2),
@@ -344,102 +372,173 @@ def compute_comparison_metrics(
 
 
 def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
-    """Рисует простую схему сил в осях (x, y) для отчёта и презентации."""
-    fig, ax = plt.subplots(figsize=(7.2, 5.2), dpi=300)
-    ax.set_xlim(-2.2, 3.8)
-    ax.set_ylim(-1.6, 3.6)
+    """Рисует схему сил в криволинейных координатах вращающегося Кербина."""
+    fig, ax = plt.subplots(figsize=(9.5, 6.8), dpi=300)
+    ax.set_xlim(-1.8, 9.8)
+    ax.set_ylim(-1.4, 7.6)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Дуга поверхности Кербина снизу
-    sx = np.linspace(-2.1, 3.5, 200)
-    sy = -1.25 + 0.25 * np.cos(sx * 0.45)
-    ax.plot(sx, sy, color="#1b4f8c", lw=2.5)
-    ax.text(0.4, -1.35, "Поверхность Кербина ($R_K = 600$ км)", ha="center", fontsize=9.5, color="#1b4f8c", fontweight="bold")
+    # Изогнутая дуга поверхности Кербина внизу схемы
+    kerbin_arc = Arc((1.0, -9.8), 22.0, 22.0, angle=0, theta1=62, theta2=108, lw=2.6, color="#1f5c99")
+    ax.add_patch(kerbin_arc)
+    ax.text(
+        1.8,
+        0.55,
+        "Поверхность Кербина ($R_K = 600$ км)",
+        fontsize=10.5,
+        color="#1f5c99",
+        ha="center",
+        va="top",
+        fontweight="bold",
+        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.88),
+    )
 
-    # Оси координат x, y
-    ax.annotate("", xy=(0.0, 3.2), xytext=(0.0, -0.7), arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
-    ax.text(0.08, 3.12, "$y$ (высота $h$)", fontsize=9.5, color="#333333")
-    ax.annotate("", xy=(2.7, 0.2), xytext=(-1.2, 0.2), arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
-    ax.text(2.25, 0.02, "$x$ (дальность)", fontsize=9.5, color="#333333")
+    # Положение ракеты и угол тангажа
+    rx, ry = 4.2, 4.15
+    theta_deg = 52.0
+    theta_rad = math.radians(theta_deg)
 
-    # Корпус ракеты под углом 50 град
-    th = math.radians(50.0)
-    cx, cy = 0.0, 0.2
-    ux, uy = math.cos(th), math.sin(th)
+    # Пунктирные оси местного горизонта (e_tau) и местной вертикали (e_r)
+    ax.annotate("", xy=(rx + 3.8, ry), xytext=(rx - 1.5, ry),
+                arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
+    ax.annotate("", xy=(rx, ry + 3.15), xytext=(rx, ry - 2.65),
+                arrowprops=dict(arrowstyle="->", lw=1.2, ls="--", color="#555555"))
+    ax.text(rx + 3.88, ry, r"$\vec{e}_\tau$ (местный горизонт, восток)", fontsize=10, color="#333333", va="center")
+    ax.text(rx + 0.16, ry + 3.0, r"$\vec{e}_r$ (местная вертикаль, $h$)", fontsize=10, color="#333333")
+
+    # Корпус ракеты
+    L, W = 1.6, 0.34
+    ux, uy = math.cos(theta_rad), math.sin(theta_rad)
     nx, ny = -uy, ux
-    body = np.array([
-        [cx - 0.35 * ux - 0.08 * nx, cy - 0.35 * uy - 0.08 * ny],
-        [cx + 0.42 * ux - 0.08 * nx, cy + 0.42 * uy - 0.08 * ny],
-        [cx + 0.62 * ux, cy + 0.62 * uy],
-        [cx + 0.42 * ux + 0.08 * nx, cy + 0.42 * uy + 0.08 * ny],
-        [cx - 0.35 * ux + 0.08 * nx, cy - 0.35 * uy + 0.08 * ny],
-    ])
-    ax.add_patch(Polygon(body, closed=True, facecolor="#d6e4f5", edgecolor="#1f3b5c", lw=1.6, zorder=4))
-    ax.plot(cx, cy, "o", color="#1f3b5c", ms=4.5, zorder=5)
+    pts = [
+        (rx - 0.5 * L * ux - 0.5 * W * nx, ry - 0.5 * L * uy - 0.5 * W * ny),
+        (rx + 0.45 * L * ux - 0.5 * W * nx, ry + 0.45 * L * uy - 0.5 * W * ny),
+        (rx + 0.72 * L * ux, ry + 0.72 * L * uy),
+        (rx + 0.45 * L * ux + 0.5 * W * nx, ry + 0.45 * L * uy + 0.5 * W * ny),
+        (rx - 0.5 * L * ux + 0.5 * W * nx, ry - 0.5 * L * uy + 0.5 * W * ny),
+    ]
+    ax.add_patch(Polygon(pts, closed=True, facecolor="#dce6f2", edgecolor="#1b365d", lw=2.0, zorder=4))
+    ax.scatter([rx], [ry], color="#1b365d", s=35, zorder=5)
 
-    # Векторы сил: тяга, сопротивление, тяжесть и скорость
-    ax.add_patch(FancyArrowPatch((cx, cy), (cx + 1.85 * ux, cy + 1.85 * uy), arrowstyle="-|>", mutation_scale=15, lw=2.3, color="#d62728", zorder=6))
-    ax.text(cx + 1.92 * ux, cy + 1.92 * uy, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=11, color="#d62728", fontweight="bold")
+    # Вектор тяги двигателя
+    tx, ty = rx + 2.95 * ux, ry + 2.95 * uy
+    ax.add_patch(FancyArrowPatch((rx, ry), (tx, ty), arrowstyle="-|>", mutation_scale=18, lw=2.5, color="#d62728", zorder=6))
+    ax.text(tx + 0.15, ty + 0.08, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=13, color="#d62728", fontweight="bold")
 
-    ax.add_patch(FancyArrowPatch((cx, cy), (cx - 1.15 * ux, cy - 1.15 * uy), arrowstyle="-|>", mutation_scale=14, lw=2.0, color="#ff7f0e", zorder=6))
-    ax.text(cx - 1.55 * ux, cy - 1.25 * uy, r"$\vec{F}_{\mathrm{сопр}}$", fontsize=11, color="#ff7f0e", fontweight="bold")
+    # Вектор скорости
+    gamma_rad = math.radians(theta_deg - 6.0)
+    vx_e, vy_e = rx + 2.3 * math.cos(gamma_rad), ry + 2.3 * math.sin(gamma_rad)
+    ax.add_patch(FancyArrowPatch((rx, ry), (vx_e, vy_e), arrowstyle="-|>", mutation_scale=15, lw=1.8, color="#2ca02c", zorder=6))
+    ax.text(vx_e + 0.14, vy_e - 0.15, r"$\vec{v}$", fontsize=13, color="#2ca02c", fontweight="bold")
 
-    ax.add_patch(FancyArrowPatch((cx, cy), (cx, cy - 1.25), arrowstyle="-|>", mutation_scale=14, lw=2.0, color="#1f77b4", zorder=6))
-    ax.text(0.08, cy - 1.05, r"$\vec{F}_{\mathrm{тяж}} = m\vec{g}$", fontsize=10.5, color="#1f77b4", fontweight="bold")
+    # Вектор сопротивления воздуха (против скорости)
+    dx_e, dy_e = rx - 1.85 * math.cos(gamma_rad), ry - 1.85 * math.sin(gamma_rad)
+    ax.add_patch(FancyArrowPatch((rx, ry), (dx_e, dy_e), arrowstyle="-|>", mutation_scale=16, lw=2.2, color="#ff7f0e", zorder=6))
+    ax.text(
+        dx_e - 0.15,
+        dy_e + 0.35,
+        r"$\vec{F}_{\mathrm{сопр}}(h, v)$",
+        fontsize=12,
+        color="#d95f02",
+        fontweight="bold",
+        ha="right",
+        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.8),
+    )
 
-    ax.add_patch(FancyArrowPatch((cx, cy), (cx + 1.15 * ux + 0.14, cy + 1.15 * uy - 0.12), arrowstyle="-|>", mutation_scale=12, lw=1.7, color="#2ca02c", zorder=5))
-    ax.text(cx + 1.30 * ux + 0.16, cy + 1.15 * uy - 0.15, r"$\vec{v}$", fontsize=11, color="#2ca02c", fontweight="bold")
+    # Синяя стрелка силы тяжести строго вниз (проверена подпись F_тяж)
+    ax.add_patch(FancyArrowPatch((rx, ry), (rx, ry - 2.15), arrowstyle="-|>", mutation_scale=18, lw=2.5, color="#1f77b4", zorder=6))
+    ax.text(
+        rx + 0.18,
+        ry - 1.75,
+        r"$\vec{F}_{\mathrm{тяж}} = -m(t)\frac{\mu_K}{(R_K+h)^2}\vec{e}_r$",
+        fontsize=11,
+        color="#1f77b4",
+        fontweight="bold",
+        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85),
+    )
 
-    arc = Arc((cx, cy), 1.1, 1.1, angle=0, theta1=0, theta2=50, color="#d62728", lw=1.4)
-    ax.add_patch(arc)
-    ax.text(0.66, 0.42, r"$\theta(h)$", fontsize=10.5, color="#d62728")
+    # Центробежное ускорение от кривизны и вращения Кербина
+    ax.add_patch(FancyArrowPatch((rx - 0.12, ry), (rx - 0.12, ry + 1.35), arrowstyle="-|>", mutation_scale=14, lw=1.8, ls=":", color="#9467bd", zorder=5))
+    ax.text(rx - 0.35, ry + 1.25, r"$\vec{a}_{\mathrm{цб}} = \frac{(v_\tau + \omega_K r)^2}{r}\vec{e}_r$", fontsize=10.5, color="#6a3d9a", ha="right")
 
-    ax.set_title("Расчётная схема сил в осях (x, y)", fontsize=11.5, fontweight="bold", pad=6)
+    # Дуга угла тангажа
+    ax.add_patch(Arc((rx, ry), 2.2, 2.2, angle=0, theta1=0, theta2=theta_deg, lw=1.6, color="#d62728"))
+    ax.text(rx + 1.22, ry + 0.48, r"$\theta(h)$", fontsize=12, color="#d62728", fontweight="bold")
+
+    ax.set_title("Расчётная схема сил в криволинейных координатах вращающегося Кербина", fontsize=13, fontweight="bold", pad=10)
+    plt.tight_layout()
     fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-    logger.info("Saved simplified forces diagram to %s", out_path)
+    logger.info("Saved curvilinear forces diagram to %s", out_path)
 
 
 def draw_slide6_euler_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
-    """Картинка 300 DPI с формулами метода Эйлера для 6-го слайда."""
+    """Картинка 300 DPI с криволинейными ОДУ и методом Эйлера для 6-го слайда."""
     with plt.rc_context({"font.family": "DejaVu Sans", "mathtext.fontset": "dejavusans"}):
-        fig, ax = plt.subplots(figsize=(10.5, 3.55), dpi=300)
+        fig, ax = plt.subplots(figsize=(11.2, 4.15), dpi=300)
         fig.patch.set_facecolor("white")
         ax.set_facecolor("white")
         ax.set_xlim(0.0, 1.0)
         ax.set_ylim(0.0, 1.0)
         ax.axis("off")
 
-        ax.text(0.50, 0.91, "1. Проекции ускорения (2-й закон Ньютона):", ha="center", va="center", fontsize=14, fontweight="bold", color="#0f2041")
         ax.text(
             0.50,
-            0.72,
-            r"$a_y = \frac{F_{\mathrm{тяг}}\sin\theta - F_{\mathrm{сопр}}\,\frac{v_y}{v}}{m} - \frac{\mu_K}{(R_K + h)^2}, \qquad a_x = \frac{F_{\mathrm{тяг}}\cos\theta - F_{\mathrm{сопр}}\,\frac{v_x}{v}}{m}$",
-            ha="center",
-            va="center",
-            fontsize=14.2,
-            color="#19202c",
-        )
-        ax.plot([0.05, 0.95], [0.54, 0.54], color="#dce6f2", lw=1.3)
-
-        ax.text(0.50, 0.44, r"2. Шаг метода Эйлера ($\Delta t = 0{,}05\ \mathrm{с}$):", ha="center", va="center", fontsize=14, fontweight="bold", color="#0f2041")
-        ax.text(
-            0.50,
-            0.27,
-            r"$v_y(t+\Delta t) = v_y(t) + a_y\,\Delta t, \qquad v_x(t+\Delta t) = v_x(t) + a_x\,\Delta t,$",
+            0.94,
+            "1. Система ОДУ в криволинейных координатах вращающегося Кербина:",
             ha="center",
             va="center",
             fontsize=13.5,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.text(
+            0.095,
+            0.66,
+            "{",
+            ha="center",
+            va="center",
+            fontsize=92,
+            fontweight="light",
+            color="#2676d2",
+        )
+        eq_lines = [
+            (0.84, r"$\frac{dh}{dt} = v_r, \qquad \frac{ds}{dt} = \frac{R_K}{r}\,v_\tau, \qquad \frac{dm}{dt} = -\dot{m}, \qquad r = R_K + h$"),
+            (0.67, r"$\frac{dv_r}{dt} = \frac{F_{\mathrm{тяг}}\sin\theta - F_{\mathrm{сопр}}\,\frac{v_r}{v}}{m} - \frac{\mu_K}{r^2} + \frac{(v_\tau + \omega_K r)^2}{r}$"),
+            (0.49, r"$\frac{dv_\tau}{dt} = \frac{F_{\mathrm{тяг}}\cos\theta - F_{\mathrm{сопр}}\,\frac{v_\tau}{v}}{m} - \frac{v_r v_\tau}{r} - 2\omega_K v_r$"),
+        ]
+        for y_pos, eq_txt in eq_lines:
+            ax.text(0.135, y_pos, eq_txt, ha="left", va="center", fontsize=12.8, color="#19202c")
+
+        ax.plot([0.04, 0.96], [0.36, 0.36], color="#dce6f2", lw=1.3)
+
+        ax.text(
+            0.50,
+            0.28,
+            r"2. Явный шаг метода Эйлера ($\Delta t = 0{,}05\ \mathrm{с}$):",
+            ha="center",
+            va="center",
+            fontsize=13.2,
+            fontweight="bold",
+            color="#0f2041",
+        )
+        ax.text(
+            0.50,
+            0.16,
+            r"$v_r \leftarrow v_r + \frac{dv_r}{dt}\,\Delta t, \qquad v_\tau \leftarrow v_\tau + \frac{dv_\tau}{dt}\,\Delta t, \qquad m \leftarrow m - \dot{m}\,\Delta t,$",
+            ha="center",
+            va="center",
+            fontsize=12.4,
             color="#19202c",
         )
         ax.text(
             0.50,
-            0.10,
-            r"$h(t+\Delta t) = h(t) + v_y\,\Delta t, \quad x(t+\Delta t) = x(t) + v_x\,\Delta t, \quad m(t+\Delta t) = m(t) - \dot{m}\,\Delta t$",
+            0.05,
+            r"$h \leftarrow h + v_r\,\Delta t, \qquad s \leftarrow s + \frac{R_K}{r}\,v_\tau\,\Delta t$",
             ha="center",
             va="center",
-            fontsize=13.0,
+            fontsize=12.4,
             color="#19202c",
         )
 
@@ -517,13 +616,13 @@ def generate_all_plots(
 
     ax = axes[1, 2]
     ax.plot(tk, df_ksp["drag_n"] / 1000.0, color="#e6550d", lw=2.2, label="Эксперимент KSP")
-    ax.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Мат. модель ($C_d = 0,40$)")
+    ax.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Мат. модель ($C_d(M)$)")
     ax.set_title("Сопротивление воздуха $F_{\\mathrm{сопр}}(t)$")
     ax.set_xlabel("Время $t$, с")
     ax.set_ylabel("Сила, кН")
     ax.set_xlim(0, t_max); ax.grid(True); ax.legend()
 
-    fig.suptitle("Сравнение упрощённой математической модели (Эйлер) и телеметрии KSP", fontsize=14, fontweight="bold")
+    fig.suptitle("Сравнение математической модели (Эйлер, вращ. Кербин) и телеметрии KSP", fontsize=14, fontweight="bold")
     fig.tight_layout()
     fig.savefig(plots_dir / "fig1_overview_6panel.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -532,7 +631,7 @@ def generate_all_plots(
     fig, ax = plt.subplots(figsize=(9.5, 5.4), dpi=300)
     ax.plot(tk, df_ksp["altitude_m"] / 1000.0, color="#e6550d", lw=2.4, label="Телеметрия KSP")
     ax.plot(tm, model["h"] / 1000.0, color="#1f77b4", lw=2.2, ls="--", label="Мат. модель (Эйлер, Δt = 0,05 с)")
-    ax.axvline(77.25, color="#555555", ls=":", lw=1.3, label="Отделение 1-й ст. (t = 77,25 с)")
+    ax.axvline(77.26, color="#555555", ls=":", lw=1.3, label="Отделение 1-й ст. (t = 77,26 с)")
     ax.set_title("Зависимость высоты полёта от времени $h(t)$")
     ax.set_xlabel("Время от старта $t$, с")
     ax.set_ylabel("Высота $h$, км")
@@ -544,11 +643,11 @@ def generate_all_plots(
     fig, ax = plt.subplots(figsize=(9.5, 5.4), dpi=300)
     ax.plot(tk, df_ksp["surface_speed_ms"], color="#d62728", lw=2.2, label="Полная скорость $v$ (KSP)")
     ax.plot(tm, model["v_surf"], color="#1f77b4", lw=2.0, ls="--", label="Полная скорость $v$ (Модель)")
-    ax.plot(tk, df_ksp["vertical_speed_ms"], color="#2ca02c", lw=1.8, label="Вертикальная $v_y$ (KSP)")
-    ax.plot(tm, model["vy"], color="#17becf", lw=1.8, ls=":", label="Вертикальная $v_y$ (Модель)")
-    ax.plot(tk, df_ksp["horizontal_speed_ms"], color="#ff7f0e", lw=1.8, label="Горизонтальная $v_x$ (KSP)")
-    ax.plot(tm, model["vx"], color="#9467bd", lw=1.8, ls="-.", label="Горизонтальная $v_x$ (Модель)")
-    ax.set_title("Полная скорость и её проекции $v(t), v_y(t), v_x(t)$")
+    ax.plot(tk, df_ksp["vertical_speed_ms"], color="#2ca02c", lw=1.8, label="Радиальная $v_r$ (KSP)")
+    ax.plot(tm, model["vr"], color="#17becf", lw=1.8, ls=":", label="Радиальная $v_r$ (Модель)")
+    ax.plot(tk, df_ksp["horizontal_speed_ms"], color="#ff7f0e", lw=1.8, label="Касательная $v_\\tau$ (KSP)")
+    ax.plot(tm, model["vtau"], color="#9467bd", lw=1.8, ls="-.", label="Касательная $v_\\tau$ (Модель)")
+    ax.set_title("Полная скорость и её проекции $v(t), v_r(t), v_\\tau(t)$")
     ax.set_xlabel("Время от старта $t$, с")
     ax.set_ylabel("Скорость, м/с")
     ax.grid(True); ax.legend(ncol=2)
@@ -576,7 +675,7 @@ def generate_all_plots(
     ax1.set_title("Плотность атмосферы $\\rho(h)$")
     ax1.set_xlabel("Высота $h$, км"); ax1.set_ylabel("Плотность, кг/м³"); ax1.grid(True); ax1.legend()
     ax2.plot(tk, df_ksp["drag_n"] / 1000.0, color="#e6550d", lw=2.2, label="KSP")
-    ax2.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Модель ($C_d=0,40$)")
+    ax2.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Модель ($C_d(M)$)")
     ax2.set_title("Сопротивление воздуха $F_{\\mathrm{сопр}}(t)$")
     ax2.set_xlabel("Время $t$, с"); ax2.set_ylabel("Сила, кН"); ax2.grid(True); ax2.legend()
     fig.tight_layout()
@@ -585,9 +684,9 @@ def generate_all_plots(
 
     # --- Рис. 6: траектория и относительная погрешность (для слайда 11) ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=300)
-    ax1.plot(model["x"] / 1000.0, model["h"] / 1000.0, color="#1f77b4", lw=2.2, label="Модель (Эйлер)")
-    ax1.set_title("Траектория выведения $h(x)$")
-    ax1.set_xlabel("Дальность $x$, км"); ax1.set_ylabel("Высота $h$, км"); ax1.grid(True); ax1.legend()
+    ax1.plot(model["s"] / 1000.0, model["h"] / 1000.0, color="#1f77b4", lw=2.2, label="Модель (Эйлер)")
+    ax1.set_title("Траектория выведения $h(s)$")
+    ax1.set_xlabel("Дальность по дуге $s$, км"); ax1.set_ylabel("Высота $h$, км"); ax1.grid(True); ax1.legend()
     h_interp = np.interp(tk, tm, model["h"])
     v_interp = np.interp(tk, tm, model["v_surf"])
     mask = tk > 10.0
@@ -632,7 +731,8 @@ def generate_all_plots(
     ax1.grid(True, which="both"); ax1.legend()
 
     ax2.loglog(dts, conv["runtime_ms"], "s-", color="#d62728", lw=2.2, ms=6, label="Время расчёта, мс")
-    ax2.axvline(0.05, color="#2ca02c", ls="--", lw=1.6, label="Δt = 0,05 с (~3,5 мс)")
+    rt_05_str = f"{conv['runtime_ms'][4]:.1f}".replace(".", ",")
+    ax2.axvline(0.05, color="#2ca02c", ls="--", lw=1.6, label=f"Δt = 0,05 с (~{rt_05_str} мс)")
     ax2.set_title("Время выполнения кода от шага Δt")
     ax2.set_xlabel("Шаг Δt, с"); ax2.set_ylabel("Время работы, мс")
     ax2.grid(True, which="both"); ax2.legend()

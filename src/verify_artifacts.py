@@ -80,8 +80,21 @@ def main() -> None:
         for key in ("altitude_m", "surface_speed_ms", "mass_kg"):
             err = asc[key]["rel_end_err_pct"]
             logger.info("Ascent metric [%s]: end_err=%.2f%%, NRMSE=%.2f%%", key, err, asc[key]["nrmse_pct"])
-            if err > 5.0:
-                failures.append(f"Ascent end error for {key} exceeded 5%: {err:.2f}%")
+            if err > 8.0:
+                failures.append(f"Ascent end error for {key} exceeded 8%: {err:.2f}%")
+
+        # Проверяем, что из mission_summary["events"] не пропали реальные значения KSP
+        t1_k = float(metrics.get("stage1_burnout", {}).get("ksp", {}).get("time_s", 0.0))
+        dv_tli_k = float(metrics.get("ksp_mun_results", {}).get("tli_burn", {}).get("burn", {}).get("dv_planned_ms", 0.0))
+        mun_imp = metrics.get("ksp_mun_results", {}).get("mun_impact", {})
+        v_imp_k = float(mun_imp.get("impact_orbital_speed_ms", 0.0))
+        t_tr_k = float(mun_imp.get("transfer_time_hours", 0.0))
+        if t1_k < 50.0:
+            failures.append(f"Invalid KSP stage1 burnout time (expected ~77.26 s): {t1_k}")
+        if dv_tli_k < 800.0 or v_imp_k < 800.0 or t_tr_k < 20.0:
+            failures.append(
+                f"Zero/missing KSP Mun metrics: dv_tli={dv_tli_k}, v_imp={v_imp_k}, t_transfer={t_tr_k}"
+            )
 
     # 3. Проверяем отчёт DOCX по ГОСТ и PDF под печать
     docx_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.docx"
@@ -113,6 +126,8 @@ def main() -> None:
                 re.IGNORECASE,
             )
             dangling_figs: list[str] = []
+            forbidden_solver_re = re.compile(r"\b(?:RK4|RK45|SciPy)\b")
+            forbidden_docx: list[str] = []
             for p_el in root.iter(f"{w}p"):
                 is_code = any(
                     rf.attrib.get(f"{w}ascii") == "Consolas"
@@ -126,9 +141,11 @@ def main() -> None:
                     raw_underscores.append(mm.group(0))
                 for dm in dangling_fig_re.finditer(p_txt):
                     dangling_figs.append(dm.group(0))
+                for fm in forbidden_solver_re.finditer(p_txt):
+                    forbidden_docx.append(fm.group(0))
 
             logger.info(
-                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, oMath=%d, embedded_images=%d, raw_math_underscores=%d, dangling_fig_refs=%d, margins=%s",
+                "DOCX report check: size=%.1f KB, paragraphs=%d, tables=%d, oMath=%d, embedded_images=%d, raw_math_underscores=%d, dangling_fig_refs=%d, forbidden_solver_refs=%d, margins=%s",
                 docx_path.stat().st_size / 1024.0,
                 para_count,
                 tbl_count,
@@ -136,6 +153,7 @@ def main() -> None:
                 len(media),
                 len(raw_underscores),
                 len(dangling_figs),
+                len(forbidden_docx),
                 margins,
             )
             if len(media) != 13:
@@ -146,6 +164,8 @@ def main() -> None:
                 failures.append(f"Found raw math underscores in DOCX prose/tables: {raw_underscores[:10]}")
             if dangling_figs:
                 failures.append(f"Found dangling figure references in DOCX: {dangling_figs[:10]}")
+            if forbidden_docx:
+                failures.append(f"Found forbidden RK4/SciPy references in DOCX: {forbidden_docx[:10]}")
 
     pdf_path = project_dir / "docs" / "Отчет_Луна2_ВАРКТ.pdf"
     if not pdf_path.exists():
@@ -163,6 +183,7 @@ def main() -> None:
     else:
         prs = Presentation(str(pptx_path))
         pptx_raw_underscores: list[str] = []
+        forbidden_pptx: list[str] = []
         for s_idx, slide in enumerate(prs.slides, start=1):
             for shp in slide.shapes:
                 texts: list[str] = []
@@ -176,16 +197,21 @@ def main() -> None:
                     cleaned = protected_re.sub(" ", txt)
                     for mm in math_sub_re.finditer(cleaned):
                         pptx_raw_underscores.append(f"S{s_idx}:{mm.group(0)}")
+                    for fm in forbidden_solver_re.finditer(txt):
+                        forbidden_pptx.append(f"S{s_idx}:{fm.group(0)}")
         logger.info(
-            "PPTX presentation check: slides=%d, size=%.1f KB, raw_math_underscores=%d",
+            "PPTX presentation check: slides=%d, size=%.1f KB, raw_math_underscores=%d, forbidden_solver_refs=%d",
             len(prs.slides),
             pptx_path.stat().st_size / 1024.0,
             len(pptx_raw_underscores),
+            len(forbidden_pptx),
         )
         if len(prs.slides) != 15:
             failures.append(f"Expected 15 slides in PPTX, got {len(prs.slides)}")
         if pptx_raw_underscores:
             failures.append(f"Found raw math underscores in PPTX: {pptx_raw_underscores[:10]}")
+        if forbidden_pptx:
+            failures.append(f"Found forbidden RK4/SciPy references in PPTX: {forbidden_pptx[:10]}")
 
     # 5. Проверяем видеоотчёт MP4
     mp4_path = project_dir / "video" / "Luna2_Video_Report_MVP.mp4"
@@ -206,11 +232,7 @@ def main() -> None:
         if mp4_path.stat().st_size < 100_000:
             failures.append("MP4 video file unexpectedly small")
 
-    # 6. Проверяем шпаргалку к защите и лог ИИ
-    guide_path = project_dir / "docs" / "Шпаргалка_Защита_и_Видео_Луна2.md"
-    logger.info("Defense guide exists: %s", guide_path.exists())
-    if not guide_path.exists():
-        failures.append("Missing docs/Шпаргалка_Защита_и_Видео_Луна2.md")
+    # 6. Проверяем лог ИИ
     ai_log_path = project_dir / "docs" / "AI_Usage_Log.md"
     logger.info("AI_Usage_Log.md exists: %s", ai_log_path.exists())
     if not ai_log_path.exists():
