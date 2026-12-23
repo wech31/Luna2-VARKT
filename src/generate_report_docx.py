@@ -244,8 +244,20 @@ def _emit_math_sub_segment(
     for m in _MATH_SUB_RE.finditer(seg):
         if m.start() > cur:
             _append_styled_run(p, seg[cur:m.start()], font_name, font_size_pt, bold=bold, italic=italic)
-        _append_styled_run(p, m.group(1), font_name, font_size_pt, bold=bold, italic=italic)
-        _append_styled_run(p, m.group(2), font_name, font_size_pt, bold=bold, italic=italic, subscript=True)
+        base_tok = m.group(1)
+        sub_tok = m.group(2)
+        if base_tok.endswith("\u20D7"):
+            sz_hp = int(round(font_size_pt * 2))
+            base_char = base_tok[:-1]
+            p._p.append(
+                _m_container(
+                    "oMath",
+                    [m_sub([m_acc([m_r(base_char, sz_half_pt=sz_hp)])], [m_r(sub_tok, normal=True, sz_half_pt=sz_hp)])],
+                )
+            )
+        else:
+            _append_styled_run(p, base_tok, font_name, font_size_pt, bold=bold, italic=italic)
+            _append_styled_run(p, sub_tok, font_name, font_size_pt, bold=bold, italic=italic, subscript=True)
         cur = m.end()
     if cur < len(seg):
         _append_styled_run(p, seg[cur:], font_name, font_size_pt, bold=bold, italic=italic)
@@ -1086,9 +1098,11 @@ def build_report(project_dir: pathlib.Path, logger: logging.Logger) -> pathlib.P
             ],
         ],
         "2.8",
-        [
-            f"Начальные условия при t = 0: h(0) = {fmt_ru(summary.get('initial_altitude_m', 78.0), 2)} м, x(0) = 0 м, v_y(0) = 0 м/с, v_x(0) = 0 м/с, m(0) = {specs['launch_mass_kg']:.0f} кг.",
-        ],
+        None,
+    )
+    add_body_p(
+        doc,
+        f"Начальные условия при t = 0: h(0) = {fmt_ru(summary.get('initial_altitude_m', 78.0), 2)} м, x(0) = 0 м, v_y(0) = 0 м/с, v_x(0) = 0 м/с, m(0) = {specs['launch_mass_kg']:.0f} кг.",
     )
 
     add_sub_heading(doc, "2.4 Расчёт перелёта к Муне и скорости соударения")
