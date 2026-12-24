@@ -5,3 +5,6 @@ screenshots/video_frames/
 ksp/SuppressWhatsNew.dll
 .DS_Store
 Thumbs.db
+docs/Личная_карточка_*.md
+docs/Шпаргалка_*.md
+src/generate_defense_guide.py

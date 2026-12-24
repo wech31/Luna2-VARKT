@@ -1,0 +1,10 @@
+numpy
+matplotlib
+pandas
+krpc==0.8.0
+python-docx
+python-pptx
+pillow
+imageio
+imageio-ffmpeg
+pywin32
