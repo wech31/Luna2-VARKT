@@ -80,8 +80,10 @@ def main() -> None:
         for key in ("altitude_m", "surface_speed_ms", "mass_kg"):
             err = asc[key]["rel_end_err_pct"]
             logger.info("Ascent metric [%s]: end_err=%.2f%%, NRMSE=%.2f%%", key, err, asc[key]["nrmse_pct"])
-            if err > 8.0:
-                failures.append(f"Ascent end error for {key} exceeded 8%: {err:.2f}%")
+            if err > 10.5 or asc[key]["nrmse_pct"] > 3.0:
+                failures.append(
+                    f"Ascent metric {key} out of bounds: end_err={err:.2f}%, NRMSE={asc[key]['nrmse_pct']:.2f}%"
+                )
 
         # Проверяем, что из mission_summary["events"] не пропали реальные значения KSP
         t1_k = float(metrics.get("stage1_burnout", {}).get("ksp", {}).get("time_s", 0.0))

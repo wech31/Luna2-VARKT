@@ -75,26 +75,26 @@ def setup_logging(project_dir: pathlib.Path) -> logging.Logger:
 def kerbin_atmosphere(h: float, t0_surface: float = 288.15) -> tuple[float, float, float, float]:
     """Возвращает (давление Па, плотность кг/м3, температуру К, скорость звука м/с) на высоте h.
 
-    Использует профиль температуры стандартной атмосферы ГОСТ 4401-81 / US76,
-    масштабированный по высоте коэффициентом 0,8 до верхней границы 70 км.
+    Вычисляет стандартную атмосферу ГОСТ 4401-81 / US76 от приведённой высоты
+    h_eff = h / 0,8 без пересчёта градиентов без g0, с обнулением при h >= 70 км.
     """
     if h >= H_ATM_MAX:
         return 0.0, 0.0, 0.0, 300.0
     if h < 0.0:
         h = 0.0
 
-    # Слои стандартной атмосферы в геометрической высоте Кербина (0,8 от земной)
-    scale = 0.8
+    # Приведённая высота для масштаба атмосферы Кербина (0,8 от земной)
+    h_eff = h / 0.8
     t_shift = t0_surface - 288.15
     layers = [
-        (0.0 * scale, -0.0065 / scale),
-        (11000.0 * scale, 0.0),
-        (20000.0 * scale, 0.0010 / scale),
-        (32000.0 * scale, 0.0028 / scale),
-        (47000.0 * scale, 0.0),
-        (51000.0 * scale, -0.0028 / scale),
-        (71000.0 * scale, -0.0020 / scale),
-        (H_ATM_MAX, 0.0),
+        (0.0, -0.0065),
+        (11000.0, 0.0),
+        (20000.0, 0.0010),
+        (32000.0, 0.0028),
+        (47000.0, 0.0),
+        (51000.0, -0.0028),
+        (71000.0, -0.0020),
+        (100000.0, 0.0),
     ]
 
     g_m_over_r = (G0 * M_AIR) / R_GAS
@@ -104,8 +104,8 @@ def kerbin_atmosphere(h: float, t0_surface: float = 288.15) -> tuple[float, floa
     for idx in range(len(layers) - 1):
         h_lo, lapse = layers[idx]
         h_hi = layers[idx + 1][0]
-        if h <= h_hi:
-            dh = h - h_lo
+        if h_eff <= h_hi:
+            dh = h_eff - h_lo
             t_cur = max(140.0, t_base + lapse * dh)
             if abs(lapse) < 1e-12:
                 p *= math.exp(-g_m_over_r * dh / t_base)
@@ -392,6 +392,22 @@ def integrate_ascent(
     return result
 
 
+def _reference_step_4th(
+    state: np.ndarray,
+    dt: float,
+    stage_idx: int,
+    specs: dict,
+    t0_surface: float,
+    use_mach_cd: bool,
+) -> np.ndarray:
+    """Шаг 4-го порядка точности только для расчёта эталонной кривой верификации."""
+    k1 = ode_rhs(state, stage_idx, specs, t0_surface, use_mach_cd)
+    k2 = ode_rhs(state + 0.5 * dt * k1, stage_idx, specs, t0_surface, use_mach_cd)
+    k3 = ode_rhs(state + 0.5 * dt * k2, stage_idx, specs, t0_surface, use_mach_cd)
+    k4 = ode_rhs(state + dt * k3, stage_idx, specs, t0_surface, use_mach_cd)
+    return state + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+
 def verify_numerical_convergence(
     specs: dict, h0: float, t0_surface: float, logger: logging.Logger
 ) -> dict:
@@ -399,13 +415,13 @@ def verify_numerical_convergence(
     t_eval_end = float(specs["stage1"]["burn_time_s"])  # гладкий участок 1-й ступени (0..77,25 с)
     y0 = np.array([h0, 0.0, 0.0, 0.0, float(specs["launch_mass_kg"])], dtype=float)
 
-    # Эталон: метод Эйлера с очень мелким шагом dt_ref = 0,001 с
-    dt_ref = 0.001
+    # Эталонное решение 4-го порядка точности с мелким шагом dt_ref = 0,005 с
+    dt_ref = 0.005
     st_ref = y0.copy()
     t_ref = 0.0
     while t_ref < t_eval_end - 1e-12:
         step = min(dt_ref, t_eval_end - t_ref)
-        st_ref = euler_step(st_ref, step, 1, specs, t0_surface, True)
+        st_ref = _reference_step_4th(st_ref, step, 1, specs, t0_surface, True)
         t_ref += step
     ref_h = float(st_ref[0])
     ref_v = float(math.hypot(st_ref[2], st_ref[3]))
@@ -495,6 +511,8 @@ def compute_mun_ballistics(specs: dict, parking_alt_m: float = 85000.0) -> dict:
     v_inf_mun = abs(v_mun_orb - v_sc_ap)
     v_impact_mun = math.sqrt(v_inf_mun ** 2 + 2.0 * MU_MUN / R_MUN)
 
+    t_hohmann_hours = math.pi * math.sqrt((a_trans ** 3) / MU_KERBIN) / 3600.0
+
     return {
         "parking_alt_m": round(parking_alt_m, 1),
         "r_parking_m": round(r1, 1),
@@ -504,6 +522,7 @@ def compute_mun_ballistics(specs: dict, parking_alt_m: float = 85000.0) -> dict:
         "v_tli_periapsis_ms": round(v_trans_per, 2),
         "dv_tli_ms": round(dv_tli, 2),
         "stage3_fuel_tli_kg": round(m_fuel_tli, 2),
+        "t_hohmann_hours": round(t_hohmann_hours, 2),
         "v_mun_orbital_ms": round(v_mun_orb, 2),
         "v_sc_at_mun_dist_ms": round(v_sc_ap, 2),
         "v_inf_mun_ms": round(v_inf_mun, 2),
@@ -592,7 +611,7 @@ def draw_forces_diagram(out_path: pathlib.Path, logger: logging.Logger) -> None:
     )
 
     ax.add_patch(FancyArrowPatch((rx - 0.12, ry), (rx - 0.12, ry + 1.35), arrowstyle="-|>", mutation_scale=14, lw=1.8, ls=":", color="#9467bd", zorder=5))
-    ax.text(rx - 0.35, ry + 1.25, r"$\vec{a}_{\mathrm{цб}} = \frac{(v_\tau + \omega_K r)^2}{r}\vec{e}_r$", fontsize=10.5, color="#6a3d9a", ha="right")
+    ax.text(rx - 0.35, ry + 1.25, r"$\vec{F}_{\mathrm{ин}} = m\frac{(v_\tau + \omega_K r)^2}{r}\vec{e}_r$", fontsize=10.5, color="#6a3d9a", ha="right")
 
     arc_theta = Arc((rx, ry), 2.2, 2.2, angle=0, theta1=0, theta2=theta_deg, lw=1.6, color="#d62728")
     ax.add_patch(arc_theta)
@@ -693,8 +712,8 @@ def draw_ode_system_diagram(out_path: pathlib.Path, logger: logging.Logger) -> N
             (
                 0.08,
                 r"$\frac{dm}{dt}$",
-                r"$=\ -\dot{m}_i(t),\qquad m(t_1^+) = m(t_1^-) - m_{\mathrm{сух},1}$   (сброс 1-й ступени)",
-                14.4,
+                r"$=\ -\dot{m}_i(t),\qquad m(t_{2,\mathrm{ст}}^+) = m(t_{2,\mathrm{ст}}^-) - m_{\mathrm{сух},1}$   (сброс в $77{,}75$ с)",
+                14.0,
             ),
         ]
         for y_pos, lhs, rhs, fsz in rows:
@@ -705,6 +724,14 @@ def draw_ode_system_diagram(out_path: pathlib.Path, logger: logging.Logger) -> N
         fig.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.06, facecolor="white")
         plt.close(fig)
     logger.info("Saved Slide 6 ODE diagram to %s", out_path)
+
+
+def _fmt_ru(val: float, digits: int = 1) -> str:
+    return f"{val:.{digits}f}".replace(".", ",")
+
+
+def _fmt_tex(val: float, digits: int = 1) -> str:
+    return f"{val:.{digits}f}".replace(".", "{,}")
 
 
 def generate_all_plots(
@@ -791,7 +818,7 @@ def generate_all_plots(
     ax = axes[1, 2]
     ax.plot(tk, df_ksp["drag_n"] / 1000.0, color="#e6550d", lw=2.2, label="Эксперимент KSP")
     ax.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Модель $C_d(M)$")
-    ax.plot(model_const_cd["t"], model_const_cd["drag"] / 1000.0, color="#2ca02c", lw=1.4, ls=":", label="Модель $C_d = 0.28$")
+    ax.plot(model_const_cd["t"], model_const_cd["drag"] / 1000.0, color="#2ca02c", lw=1.4, ls=":", label="Модель $C_d = 0{,}28$")
     ax.set_title("Аэродинамическое сопротивление $F_{\\mathrm{аэро}}(t)$")
     ax.set_xlabel("Время $t$, с")
     ax.set_ylabel("Сила сопротивления, кН")
@@ -808,16 +835,16 @@ def generate_all_plots(
     fig.savefig(plots_dir / "fig1_overview_6panel.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    # --- Рис. 2: Высота с моментом отделения 1-й ступени ---
+    # --- Рис. 2: Высота с моментом выгорания 1-й ступени ---
     fig, ax = plt.subplots(figsize=(9.5, 5.5), dpi=300)
     ax.plot(tk, df_ksp["altitude_m"] / 1000.0, color="#e6550d", lw=2.5, label="Телеметрия KSP")
-    ax.plot(tm, model["h"] / 1000.0, color="#1f77b4", lw=2.2, ls="--", label="Мат. модель (Эйлер, Δt = 0,05 с)")
+    ax.plot(tm, model["h"] / 1000.0, color="#1f77b4", lw=2.2, ls="--", label="Мат. модель (Эйлер, $\\Delta t = 0{,}05$ с)")
     t_sep = model["events"]["stage1_burnout"]["time_s"]
     h_sep = model["events"]["stage1_burnout"]["altitude_m"] / 1000.0
-    ax.axvline(t_sep, color="#666666", ls=":", lw=1.4, label=f"Отделение 1-й ст. ($t={t_sep:.1f}$ с)")
+    ax.axvline(t_sep, color="#666666", ls=":", lw=1.4, label=f"Выгорание 1-й ст. ($t={_fmt_tex(t_sep, 2)}$ с)")
     ax.scatter([t_sep], [h_sep], color="#d62728", s=50, zorder=5)
     ax.annotate(
-        f"Отделение 1-й ст.\n$t={t_sep:.1f}$ с, $h={h_sep:.1f}$ км",
+        f"Выгорание 1-й ст.\n$t={_fmt_tex(t_sep, 2)}$ с, $h={_fmt_tex(h_sep, 1)}$ км",
         xy=(t_sep, h_sep),
         xytext=(t_sep - 35, h_sep + 14),
         arrowprops=dict(arrowstyle="->", color="#333333"),
@@ -887,12 +914,12 @@ def generate_all_plots(
 
     ax2.plot(tk, df_ksp["drag_n"] / 1000.0, color="#e6550d", lw=2.4, label="Сопротивление KSP (Drag Cubes)")
     ax2.plot(tm, model["drag"] / 1000.0, color="#1f77b4", lw=2.0, ls="--", label="Модель с $C_d(M)$")
-    ax2.plot(model_const_cd["t"], model_const_cd["drag"] / 1000.0, color="#2ca02c", lw=1.6, ls=":", label="Модель с $C_d = \\mathrm{const} = 0.28$")
+    ax2.plot(model_const_cd["t"], model_const_cd["drag"] / 1000.0, color="#2ca02c", lw=1.6, ls=":", label="Модель с $C_d = \\mathrm{const} = 0{,}28$")
     idx_q = int(np.argmax(df_ksp["drag_n"].values))
     ax2.annotate(
-        f"Max-Q (KSP)\n$t={tk[idx_q]:.1f}$ с, $F={df_ksp['drag_n'].values[idx_q]/1000:.1f}$ кН",
+        f"Max-Q (KSP)\n$t={_fmt_tex(tk[idx_q], 1)}$ с, $F={_fmt_tex(df_ksp['drag_n'].values[idx_q]/1000, 1)}$ кН",
         xy=(tk[idx_q], df_ksp["drag_n"].values[idx_q] / 1000.0),
-        xytext=(tk[idx_q] + 14, df_ksp["drag_n"].values[idx_q] / 1000.0 * 0.92),
+        xytext=(max(4.0, tk[idx_q] - 38.0), 88.0),
         arrowprops=dict(arrowstyle="->", color="#333333"),
         bbox=dict(boxstyle="round,pad=0.3", fc="#fff8e7", ec="#cc8800"),
     )
@@ -900,6 +927,7 @@ def generate_all_plots(
     ax2.set_xlabel("Время $t$, с")
     ax2.set_ylabel("Сила сопротивления, кН")
     ax2.set_xlim(0, 100)
+    ax2.set_ylim(-2, 122)
     ax2.grid(True)
     ax2.legend()
     plt.tight_layout()
@@ -960,7 +988,7 @@ def generate_all_plots(
 
     ax.add_patch(Circle((0, 0), r_k_mm * 1.4, facecolor="#2b8cbe", edgecolor="#084081", lw=1.5, zorder=4))
     ax.text(0, -1.7, "Кербин\n($R_K=600$ км)", ha="center", va="top", fontsize=9.5, color="#084081", fontweight="bold")
-    ax.add_patch(Circle((0, 0), r_park_mm * 1.8, fill=False, edgecolor="#1b9e77", lw=1.5, ls="--", label="Опорная орбита 85 км (масштаб увеличен)"))
+    ax.add_patch(Circle((0, 0), r_park_mm * 1.8, fill=False, edgecolor="#1b9e77", lw=1.5, ls="--", label=f"Опорная орбита {_fmt_ru(ballistics['parking_alt_m']/1000.0, 2)} км (масштаб увеличен)"))
 
     ax.add_patch(Circle((0, 0), r_mun_orb_mm, fill=False, edgecolor="#888888", lw=1.3, ls=":", label="Орбита Муны ($r = 12\\,000$ км)"))
 
@@ -970,7 +998,7 @@ def generate_all_plots(
     r_nu = (a_mm * (1.0 - e_tr * e_tr)) / (1.0 + e_tr * np.cos(nu))
     x_tr = -r_nu * np.cos(nu)
     y_tr = -r_nu * np.sin(nu)
-    ax.plot(x_tr, y_tr, color="#d62728", lw=2.4, label=f"Траектория перелёта «Луны-2» ($\\Delta v_{{\\mathrm{{TLI}}}}={ballistics['dv_tli_ms']:.1f}$ м/с)")
+    ax.plot(x_tr, y_tr, color="#d62728", lw=2.4, label=f"Траектория перелёта «Луны-2» ($\\Delta v_{{\\mathrm{{TLI}}}}={_fmt_tex(ballistics['dv_tli_ms'], 2)}$ м/с)")
 
     ax.add_patch(Circle((r_mun_orb_mm, 0), r_soi_mm, facecolor="#f0f0f0", edgecolor="#7570b3", lw=1.4, ls="--", alpha=0.65, label="Сфера действия Муны ($R_{\\mathrm{СОИ}}=2430$ км)"))
     ax.add_patch(Circle((r_mun_orb_mm, 0), r_mun_mm * 2.2, facecolor="#737373", edgecolor="#252525", lw=1.5, zorder=5))
@@ -1010,22 +1038,22 @@ def generate_all_plots(
 
     ax1.loglog(dts, errs_h, "o-", color="#1f77b4", lw=2.2, markersize=7, label="Метод Эйлера ($O(\\Delta t)$)")
     ax1.loglog(dts, errs_h[0] * (dts / dts[0]) ** 1.0, "--", color="#ff7f0e", alpha=0.65, label="Эталонный наклон $\\propto \\Delta t^1$")
-    ax1.axvline(0.05, color="#2ca02c", ls=":", lw=1.8, label="Рабочий шаг $\\Delta t = 0,05$ с")
-    ax1.set_title("Точность по высоте (эталон: Эйлер $\\Delta t = 0,001$ с)", fontweight="bold")
+    ax1.axvline(0.05, color="#2ca02c", ls=":", lw=1.8, label="Рабочий шаг $\\Delta t = 0{,}05$ с")
+    ax1.set_title("Точность по высоте (эталон 4-го порядка, $\\Delta t = 0{,}005$ с)", fontweight="bold")
     ax1.set_xlabel("Шаг интегрирования $\\Delta t$, с")
     ax1.set_ylabel("Ошибка $|h - h_{\\mathrm{ref}}|$, м")
     ax1.grid(True, which="both")
     ax1.legend(fontsize=9)
 
     ax2.loglog(dts, rts, "s-", color="#d62728", lw=2.2, markersize=7, label="Время выполнения (медиана)")
-    ax2.axvline(0.05, color="#2ca02c", ls=":", lw=1.8, label=f"Шаг 0,05 с (~{conv['runtime_ms'][4]:.1f} мс)")
+    ax2.axvline(0.05, color="#2ca02c", ls=":", lw=1.8, label=f"Шаг 0,05 с (~{_fmt_ru(conv['runtime_ms'][4], 1)} мс)")
     ax2.set_title("Зависимость времени расчёта от шага $\\Delta t$", fontweight="bold")
     ax2.set_xlabel("Шаг интегрирования $\\Delta t$, с")
     ax2.set_ylabel("Время расчёта, мс")
     ax2.grid(True, which="both")
     ax2.legend(fontsize=9)
 
-    fig.suptitle("Выбор шага метода Эйлера $\\Delta t = 0,05$ с: точность и быстродействие", fontsize=13, fontweight="bold")
+    fig.suptitle("Выбор шага метода Эйлера $\\Delta t = 0{,}05$ с: точность и быстродействие", fontsize=13, fontweight="bold")
     plt.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(plots_dir / "fig8_numerical_verification.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -1045,8 +1073,8 @@ def main() -> None:
     logger.info("Loaded KSP ascent telemetry: %d rows, t_end=%.2f s", len(df_ksp), float(df_ksp["time_s"].iloc[-1]))
 
     h0 = float(df_ksp["altitude_m"].iloc[0])
-    t0_air = float(df_ksp["air_temp_k"].iloc[0])
-    logger.info("Initial launchpad state from telemetry: h0=%.2f m, T0=%.2f K", h0, t0_air)
+    t0_air = 288.15  # Стандартная атмосфера ГОСТ 4401-81 у поверхности
+    logger.info("Initial launchpad state: h0=%.2f m, standard T0=%.2f K (KSP T0=%.2f K)", h0, t0_air, float(df_ksp["air_temp_k"].iloc[0]))
 
     # Основной расчёт методом Эйлера (dt = 0,05 с) и вариант с постоянным C_d
     model = integrate_ascent(specs, h0=h0, t0_surface=t0_air, dt=0.05, use_mach_cd=True)
@@ -1127,6 +1155,7 @@ def main() -> None:
 
     metrics = {
         "ascent_comparison": {
+            "initial_altitude_m": round(h0, 2),
             "meco_time_s": {
                 "model": meco_m.get("time_s"),
                 "ksp": meco_k.get("time_s"),
@@ -1137,6 +1166,8 @@ def main() -> None:
             "orbital_speed_ms": m_vorb,
             "mass_kg": m_mass,
             "downrange_m": m_dr,
+            "max_drag_model_kn": round(float(np.max(model["drag"])) / 1000.0, 2),
+            "max_drag_ksp_kn": round(float(df_ksp["drag_n"].max()) / 1000.0, 2),
             "runtime_ms": round(model["runtime_ms"], 3),
             "steps": model["steps"],
         },
@@ -1161,7 +1192,7 @@ def main() -> None:
             "launch_mass_kg": 279000.0,
             "probe_mass_kg": 390.2,
             "escape_speed_ms": 11200.0,
-            "transfer_time_hours": 33.5,
+            "transfer_time_hours": 38.4,
             "impact_speed_ms": 3300.0,
             "earth_moon_distance_km": 384400.0,
             "scale_note": "Масштаб системы Кербин–Муна ~1:10.6 по радиусу и ~1:3.5 по скоростям относительно Земля–Луна",

@@ -144,7 +144,7 @@ def find_mun_impact_node(vessel, sc, logger: logging.Logger):
                 nxt = node.orbit.next_orbit
                 if nxt is not None and nxt.body.name == "Mun":
                     pe_alt = float(nxt.periapsis_altitude)
-                    score = abs(pe_alt - (-130000.0)) if pe_alt < 0 else (1e9 + pe_alt)
+                    score = abs(pe_alt - (-120000.0)) if pe_alt < 0 else (1e9 + pe_alt)
                     if score < best[0]:
                         best = (score, ut_cand, dv_cand, pe_alt)
             finally:
