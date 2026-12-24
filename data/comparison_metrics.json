@@ -1,50 +1,76 @@
 {
   "ascent_comparison": {
     "meco_time_s": {
-      "model": 98.58,
-      "ksp": 98.58,
-      "rel_err_pct": 0.0
+      "model": 101.096,
+      "ksp": 98.62,
+      "rel_err_pct": 2.511
     },
     "altitude_m": {
-      "model_end": 45101.9,
-      "ksp_end": 42210.4,
-      "rel_end_err_pct": 6.85,
-      "nrmse_pct": 3.0
+      "model_end": 43860.304,
+      "ksp_end": 42210.377,
+      "rel_end_err_pct": 3.909,
+      "rmse": 77.681,
+      "nrmse_pct": 0.184
     },
     "surface_speed_ms": {
-      "model_end": 1229.6,
-      "ksp_end": 1190.0,
-      "rel_end_err_pct": 3.32,
-      "nrmse_pct": 2.85
+      "model_end": 1176.183,
+      "ksp_end": 1190.021,
+      "rel_end_err_pct": 1.163,
+      "rmse": 18.664,
+      "nrmse_pct": 1.568
+    },
+    "orbital_speed_ms": {
+      "model_end": 1330.049,
+      "ksp_end": 1342.819,
+      "rel_end_err_pct": 0.951,
+      "rmse": 21.124,
+      "nrmse_pct": 1.573
     },
     "mass_kg": {
-      "model_end": 12462.0,
-      "ksp_end": 12467.9,
-      "rel_end_err_pct": 0.05,
-      "nrmse_pct": 0.41
-    }
+      "model_end": 12279.265,
+      "ksp_end": 12467.906,
+      "rel_end_err_pct": 1.513,
+      "rmse": 309.041,
+      "nrmse_pct": 0.883
+    },
+    "downrange_m": {
+      "model_end": 26089.105,
+      "ksp_end": 25776.341,
+      "rel_end_err_pct": 1.213,
+      "rmse": 684.479,
+      "nrmse_pct": 2.655
+    },
+    "runtime_ms": 84.499,
+    "steps": 2022
   },
   "stage1_burnout": {
     "model": {
-      "time_s": 77.25
+      "time_s": 77.246,
+      "altitude_m": 26161.04,
+      "surface_speed_ms": 941.69,
+      "mass_before_sep_kg": 19140.01
     },
     "ksp": {
-      "time_s": 77.26
+      "time_s": 77.26,
+      "altitude_m": 26290.4,
+      "surface_speed_ms": 967.14,
+      "mass_before_sep_kg": 19140.0,
+      "pitch_deg": 36.95
     }
   },
   "ballistics_mun": {
-    "r_parking_m": 685000.0,
-    "a_transfer_m": 6342500.0,
-    "v_parking_ms": 2270.599136341817,
-    "v_tli_periapsis_ms": 3123.2076043588618,
-    "dv_tli_ms": 852.6084680170447,
-    "stage3_fuel_tli_kg": 688.3267619630861,
-    "t_hohmann_hours": 7.417410789661676,
-    "t_to_impact_est_s": 26702.678842782032,
-    "t_to_impact_est_hours": 7.417410789661676,
-    "phase_lead_deg": 110.83420870510321,
-    "v_inf_mun_ms": 364.21113885193535,
-    "v_impact_mun_ms": 885.4567937871524
+    "parking_alt_m": 84278.8,
+    "r_parking_m": 684278.8,
+    "v_parking_ms": 2271.8,
+    "a_transfer_m": 6342139.4,
+    "e_transfer": 0.89211,
+    "v_tli_periapsis_ms": 3124.94,
+    "dv_tli_ms": 853.15,
+    "stage3_fuel_tli_kg": 688.71,
+    "v_mun_orbital_ms": 542.49,
+    "v_sc_at_mun_dist_ms": 178.19,
+    "v_inf_mun_ms": 364.3,
+    "v_impact_mun_ms": 885.49
   },
   "ksp_mun_results": {
     "parking_orbit": {
@@ -89,16 +115,28 @@
       "transfer_time_s": 85623.9,
       "transfer_time_hours": 23.784
     },
-    "t_soi_entry_hours": 22.38,
-    "dv_tli_rel_err_pct": 0.16,
-    "v_impact_rel_err_pct": 0.74,
-    "v_impact_theoretical_from_soi_ms": 853.08
+    "t_soi_entry_hours": 22.383,
+    "dv_tli_rel_err_pct": 0.1,
+    "v_impact_rel_err_pct": 4.57,
+    "v_impact_soi_err_pct": 0.74
   },
   "historical_luna2_1959": {
+    "launch_date": "12 сентября 1959 г. (Байконур)",
+    "impact_date": "14 сентября 1959 г., 00:02:24 МСК (Море Дождей / Болото Гниения)",
+    "rocket": "РН «Восток-Л» (8К72), 3 ступени",
+    "launch_mass_kg": 279000.0,
+    "probe_mass_kg": 390.2,
+    "escape_speed_ms": 11200.0,
     "transfer_time_hours": 33.5,
-    "impact_speed_ms": 3300.0
+    "impact_speed_ms": 3300.0,
+    "earth_moon_distance_km": 384400.0,
+    "scale_note": "Масштаб системы Кербин–Муна ~1:10.6 по радиусу и ~1:3.5 по скоростям относительно Земля–Луна"
   },
   "numerical_verification": {
+    "t_check_s": 77.246,
+    "ref_dt_s": 0.001,
+    "ref_h_m": 26186.6575,
+    "ref_v_ms": 942.4525,
     "dts": [
       1.0,
       0.5,
@@ -108,45 +146,44 @@
       0.01
     ],
     "steps": [
-      99,
-      198,
-      493,
-      986,
-      1972,
-      9858
+      78,
+      155,
+      387,
+      773,
+      1545,
+      7725
     ],
     "runtime_ms": [
-      0.31,
-      0.92,
-      2.13,
-      3.37,
-      6.55,
-      32.97
+      1.0,
+      1.464,
+      3.82,
+      8.353,
+      13.166,
+      71.295
     ],
     "err_h_m": [
-      487.43,
-      166.58,
-      98.5,
-      33.71,
-      11.69,
-      2.68
+      523.457449889087,
+      260.857500319682,
+      104.23036393542861,
+      51.75223571161041,
+      25.620094399699155,
+      4.70178736851085
     ],
     "err_h_pct": [
-      1.081,
-      0.369,
-      0.218,
-      0.075,
-      0.026,
-      0.006
+      1.998947171365096,
+      0.9961466065749633,
+      0.39802851445370785,
+      0.19762826034754663,
+      0.09783644351844967,
+      0.017954896931233536
     ],
     "err_v_ms": [
-      18.725,
-      2.237,
-      3.812,
-      0.503,
-      0.199,
-      0.011
-    ],
-    "h_ref_m": 45090.24
+      15.514522823353673,
+      7.739055727589857,
+      3.116039292761002,
+      1.542927598690767,
+      0.7648906539719746,
+      0.14019985576589988
+    ]
   }
 }
