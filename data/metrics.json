@@ -1,0 +1,118 @@
+{
+  "model_meco_steps": 1827,
+  "max_drag_model_kn": 58.53,
+  "max_drag_ksp_kn": 109.56,
+  "ascent": {
+    "meco": {
+      "time_s": {
+        "model": 91.35,
+        "ksp": 98.62,
+        "rel_err_pct": 7.38
+      },
+      "altitude_m": {
+        "model": 38514.04,
+        "ksp": 42239.57,
+        "rel_err_pct": 8.82
+      },
+      "surface_speed_ms": {
+        "model": 1126.44,
+        "ksp": 1190.51,
+        "rel_err_pct": 5.38
+      },
+      "orbital_speed_ms": {
+        "model": 1266.05,
+        "ksp": 1343.37,
+        "rel_err_pct": 5.76
+      },
+      "mass_kg": {
+        "model": 12989.42,
+        "ksp": 12464.99,
+        "rel_err_pct": 4.21
+      }
+    },
+    "pointwise_common": {
+      "altitude_m": {
+        "mean_pct": 1.86,
+        "max_pct": 4.49
+      },
+      "surface_speed_ms": {
+        "mean_pct": 2.29,
+        "max_pct": 4.79
+      },
+      "mass_kg": {
+        "mean_pct": 0.05,
+        "max_pct": 26.99
+      }
+    },
+    "t_common_end_s": 91.32
+  },
+  "euler_convergence": {
+    "t_check_s": 77.246,
+    "ref_h_m": 27341.369,
+    "ref_v_ms": 996.582,
+    "rows": [
+      {
+        "dt_s": 0.5,
+        "steps": 155,
+        "runtime_ms": 0.563,
+        "err_h_m": 279.834,
+        "err_h_pct": 1.0235,
+        "err_v_ms": 7.6928
+      },
+      {
+        "dt_s": 0.2,
+        "steps": 387,
+        "runtime_ms": 1.409,
+        "err_h_m": 111.381,
+        "err_h_pct": 0.4074,
+        "err_v_ms": 3.0755
+      },
+      {
+        "dt_s": 0.1,
+        "steps": 773,
+        "runtime_ms": 2.99,
+        "err_h_m": 55.363,
+        "err_h_pct": 0.2025,
+        "err_v_ms": 1.531
+      },
+      {
+        "dt_s": 0.05,
+        "steps": 1545,
+        "runtime_ms": 5.777,
+        "err_h_m": 27.394,
+        "err_h_pct": 0.1002,
+        "err_v_ms": 0.7581
+      },
+      {
+        "dt_s": 0.01,
+        "steps": 7725,
+        "runtime_ms": 29.519,
+        "err_h_m": 5.03,
+        "err_h_pct": 0.0184,
+        "err_v_ms": 0.1393
+      },
+      {
+        "dt_s": 0.001,
+        "steps": 77247,
+        "runtime_ms": 288.603,
+        "err_h_m": 0.0,
+        "err_h_pct": 0.0,
+        "err_v_ms": 0.0
+      }
+    ]
+  },
+  "ballistics": {
+    "parking_alt_m": 84278.77,
+    "r_parking_m": 684278.77,
+    "a_transfer_m": 6342139.38,
+    "v_orb_ms": 2271.8,
+    "v_tli_ms": 3124.94,
+    "dv_tli_ms": 853.15,
+    "t_half_hours": 7.42,
+    "stage3_fuel_kg": 688.71,
+    "v_inf_ideal_ms": 364.3,
+    "v_impact_ideal_ms": 885.49,
+    "v_inf_ksp_ms": 276.35,
+    "v_impact_from_soi_ms": 853.08
+  }
+}
