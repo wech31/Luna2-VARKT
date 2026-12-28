@@ -27,7 +27,7 @@ R_MUN_ORB, MU_MUN, R_MUN, R_SOI_MUN = 12_000_000.0, 6.5138398e10, 200_000.0, 2_4
 
 
 def atmo(h: float) -> tuple[float, float]:
-    """Барометрическая модель атмосферы Кербина с границей 70 км."""
+    """Экспоненциальная модель атмосферы Кербина с границей 70 км."""
     if h >= H_ATMO_MAX:
         return 0.0, 0.0
     k = math.exp(-max(0.0, h) / H_SCALE)
@@ -153,7 +153,7 @@ def verify_euler() -> dict:
 
 
 def compute_mun_ballistics(summary: dict) -> dict:
-    """Баллистика гомановского перелёта к Муне (patched conics) и сравнение с KSP."""
+    """Баллистика перелёта к Муне (интеграл энергии и закон сохранения энергии)."""
     po = summary["events"]["parking_orbit"]
     h_park = 0.5 * (po["apoapsis_m"] + po["periapsis_m"])
     r1 = R_K + h_park

@@ -56,92 +56,84 @@ def apply_style() -> None:
 
 def plot_forces_xy(out_path: pathlib.Path) -> None:
     """1) Расчётная схема сил в декартовой ИСО (x, y) с началом в центре Кербина."""
-    fig, ax = plt.subplots(figsize=(8.6, 7.2), dpi=300)
-    ax.set_aspect("equal")
+    fig, ax = plt.subplots(figsize=(6.8, 4.4), dpi=300)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
     ax.grid(False)
-    ax.spines["left"].set_visible(False)
-    ax.spines["bottom"].set_visible(False)
+    for sp in ("top", "right", "left", "bottom"):
+        ax.spines[sp].set_visible(False)
     ax.set_xticks([])
     ax.set_yticks([])
+    ax.set_aspect("equal")
 
-    ax.scatter([0.0], [0.0], color=C_KSP, s=45, zorder=6)
-    ax.annotate("", xy=(3.8, 0.0), xytext=(-0.4, 0.0), arrowprops=dict(arrowstyle="->", lw=1.2, color=C_MUTED))
-    ax.annotate("", xy=(0.0, 5.15), xytext=(0.0, -0.4), arrowprops=dict(arrowstyle="->", lw=1.2, color=C_MUTED))
-    ax.text(3.85, -0.15, "$x$ (ИСО)", fontsize=11.5, color="#333333", ha="left", va="top")
-    ax.text(0.12, 5.10, "$y$ (ИСО)", fontsize=11.5, color="#333333", ha="left", va="center")
-    ax.text(-0.12, -0.18, "$O(0, 0)$", fontsize=11, color="#333333", ha="right", va="top")
+    # Оси (x, y) и центр Кербина O(0, 0)
+    ax.annotate("", xy=(5.1, 0), xytext=(-0.15, 0),
+                arrowprops={"arrowstyle": "->", "color": "#444B54", "lw": 1.4})
+    ax.annotate("", xy=(0, 4.4), xytext=(0, -0.15),
+                arrowprops={"arrowstyle": "->", "color": "#444B54", "lw": 1.4})
+    ax.text(5.05, -0.25, r"$x$", fontsize=11.5, fontweight="bold", color="#111315")
+    ax.text(-0.28, 4.25, r"$y$", fontsize=11.5, fontweight="bold", color="#111315")
+    ax.text(-0.15, -0.35, "O (0, 0) Кербин", fontsize=9.5, color="#444B54")
 
-    r_arc = 2.65
-    ang = np.linspace(math.radians(32), math.radians(102), 200)
-    ax.plot(r_arc * np.cos(ang), r_arc * np.sin(ang), color=C_KSP, lw=2.4)
-    ax.fill_between(r_arc * np.cos(ang), 0.0, r_arc * np.sin(ang), color="#F2F4F6", alpha=0.55, zorder=0)
-    ax.text(1.62, 1.02, "Кербин\n$R_K = 600$ км", fontsize=11, color=C_KSP, fontweight="bold", ha="center")
+    # Дуга поверхности Кербина R_K (радиус 2.45)
+    rad_k = 2.45
+    ang_arc = np.linspace(0.06, 1.46, 120)
+    ax.plot(rad_k * np.cos(ang_arc), rad_k * np.sin(ang_arc), color="#2EA043", lw=2.3)
+    ax.text(1.48, 0.65, r"Поверхность $R_K$", fontsize=9.5, color="#1F7A33", fontweight="bold")
 
-    rot_arc = Arc((0.0, 0.0), 3.3, 3.3, angle=0, theta1=48, theta2=76, color=C_AUX, lw=1.8)
-    ax.add_patch(rot_arc)
-    a_end = math.radians(48)
-    ax.annotate(
-        "", xy=(1.65 * math.cos(a_end), 1.65 * math.sin(a_end)),
-        xytext=(1.65 * math.cos(a_end + 0.08), 1.65 * math.sin(a_end + 0.08)),
-        arrowprops=dict(arrowstyle="->", lw=1.8, color=C_AUX),
-    )
-    ax.text(0.50, 1.98, r"$\omega_K$", fontsize=12.5, color=C_AUX, fontweight="bold")
+    # Положение ракеты: r_rk = 3.90, phi = 60°
+    phi = math.radians(60.0)
+    r_rk = 3.90
+    rx, ry = r_rk * math.cos(phi), r_rk * math.sin(phi)
+    ux, uy = math.cos(phi), math.sin(phi)
+    tx, ty = uy, -ux
 
-    phi = math.radians(58)
-    r_pos = 3.55
-    rx, ry = r_pos * math.cos(phi), r_pos * math.sin(phi)
-    er = np.array([math.cos(phi), math.sin(phi)])
-    et = np.array([math.sin(phi), -math.cos(phi)])
-    ax.plot([0.0, rx], [0.0, ry], ls=":", lw=1.2, color=C_MUTED)
-    ax.text(0.62, 1.15, "$r$", fontsize=11.5, color=C_MUTED)
+    # Радиус r (пунктир)
+    ax.plot([0, rx], [0, ry], ls="--", color="#7A828C", lw=1.2)
+    ax.text(0.55, 1.35, r"$r$", fontsize=11, fontweight="bold", color="#444B54")
 
-    ax.annotate("", xy=(rx + 0.95 * er[0], ry + 0.95 * er[1]), xytext=(rx, ry),
-                arrowprops=dict(arrowstyle="->", lw=1.5, color="#4D565E", ls="--"))
-    ax.text(rx + 1.02 * er[0] - 0.12, ry + 1.02 * er[1] + 0.05, r"$\vec{e}_r$", fontsize=12, color="#333333")
+    # Линия местного горизонта
+    ax.plot([rx - 0.85 * tx, rx + 2.05 * tx], [ry - 0.85 * ty, ry + 2.05 * ty],
+            ls="--", color="#9AA2AC", lw=1.15)
+    ax.text(rx + 1.35, ry - 1.25, "местный горизонт", fontsize=8.8, color="#555D66")
 
-    ax.annotate("", xy=(rx + 1.25 * et[0], ry + 1.25 * et[1]), xytext=(rx, ry),
-                arrowprops=dict(arrowstyle="->", lw=1.5, color="#4D565E", ls="--"))
-    ax.text(rx + 1.30 * et[0] + 0.06, ry + 1.30 * et[1] - 0.05, r"$\vec{e}_\tau$", fontsize=12, color="#333333")
+    # Силуэт ракеты
+    ax.scatter([rx], [ry], s=140, marker="s", facecolor="#FFFFFF", edgecolor="#D93829", linewidth=1.8, zorder=6)
 
-    theta = math.radians(48)
-    u_body = math.sin(theta) * er + math.cos(theta) * et
-    u_perp = np.array([-u_body[1], u_body[0]])
-    p_tail = np.array([rx, ry]) - 0.24 * u_body
-    p_nose = np.array([rx, ry]) + 0.34 * u_body
-    poly = np.array([
-        p_tail - 0.07 * u_perp,
-        p_tail + 0.07 * u_perp,
-        p_nose - 0.08 * u_body + 0.07 * u_perp,
-        p_nose + 0.07 * u_body,
-        p_nose - 0.08 * u_body - 0.07 * u_perp,
-    ])
-    ax.add_patch(Polygon(poly, closed=True, facecolor="#EBF0F5", edgecolor=C_KSP, lw=1.7, zorder=5))
-    ax.scatter([rx], [ry], color=C_KSP, s=28, zorder=7)
+    # Вектор тяги F_тяг под углом theta = 38° к местному горизонту (направление +8°)
+    ang_thrust = math.radians(8.0)
+    len_thrust = 1.85
+    ax.annotate("", xy=(rx + len_thrust * math.cos(ang_thrust), ry + len_thrust * math.sin(ang_thrust)),
+                xytext=(rx, ry),
+                arrowprops={"arrowstyle": "->", "color": "#D93829", "lw": 2.4}, zorder=7)
+    ax.text(rx + 1.88, ry + 0.30, r"$\vec{F}_{\mathrm{тяг}}$", fontsize=12, color="#D93829", fontweight="bold")
 
-    ang_et = math.degrees(math.atan2(et[1], et[0]))
-    ang_ub = math.degrees(math.atan2(u_body[1], u_body[0]))
-    ax.add_patch(Arc((rx, ry), 0.95, 0.95, angle=0, theta1=ang_et, theta2=ang_ub, color=C_MOD, lw=1.5))
-    mid_ang = math.radians(0.5 * (ang_et + ang_ub))
-    ax.text(rx + 0.64 * math.cos(mid_ang), ry + 0.64 * math.sin(mid_ang), r"$\theta(h)$", fontsize=11.5, color=C_MOD)
+    # Дуга острого угла theta(h) между горизонтом (-30°) и F_тяг (+8°)
+    ang_theta_arc = np.linspace(math.radians(-30.0), ang_thrust, 40)
+    rad_theta = 0.78
+    ax.plot(rx + rad_theta * np.cos(ang_theta_arc), ry + rad_theta * np.sin(ang_theta_arc),
+            color="#D93829", lw=1.4)
+    ax.text(rx + 0.92, ry - 0.25, r"$\theta(h)$", fontsize=10.5, color="#D93829", fontweight="bold")
 
-    f_t_end = np.array([rx, ry]) + 1.35 * u_body
-    ax.annotate("", xy=f_t_end, xytext=(rx, ry), arrowprops=dict(arrowstyle="-|>", lw=2.5, color=C_MOD, mutation_scale=15))
-    ax.text(f_t_end[0] + 0.08, f_t_end[1] + 0.08, r"$\vec{F}_{\mathrm{тяг}}(h)$", fontsize=12.5, color=C_MOD, fontweight="bold")
+    # Вектор сопротивления F_аэро (назад-вниз почти противоположно F_тяг, направление 188°)
+    ang_drag = math.radians(188.0)
+    len_drag = 1.45
+    ax.annotate("", xy=(rx + len_drag * math.cos(ang_drag), ry + len_drag * math.sin(ang_drag)),
+                xytext=(rx, ry),
+                arrowprops={"arrowstyle": "->", "color": "#D97706", "lw": 2.2}, zorder=7)
+    ax.text(rx - 1.55, ry + 0.05, r"$\vec{F}_{\mathrm{аэро}}$", fontsize=11.5, color="#B45309", fontweight="bold")
 
-    u_v = math.sin(theta - 0.14) * er + math.cos(theta - 0.14) * et
-    f_d_end = np.array([rx, ry]) - 1.05 * u_v
-    ax.annotate("", xy=f_d_end, xytext=(rx, ry), arrowprops=dict(arrowstyle="-|>", lw=2.2, color="#D4741B", mutation_scale=14))
-    ax.text(f_d_end[0] - 0.05, f_d_end[1] + 0.16, r"$\vec{F}_{\mathrm{аэро}}(\vec{v}_{\mathrm{отн}})$", fontsize=12, color="#D4741B", fontweight="bold", ha="right", va="bottom")
+    # Вектор тяжести F_тяж (к центру, вдоль -u)
+    len_grav = 1.12
+    ax.annotate("", xy=(rx - len_grav * ux, ry - len_grav * uy), xytext=(rx, ry),
+                arrowprops={"arrowstyle": "->", "color": "#1B2A4A", "lw": 2.3}, zorder=7)
+    ax.text(rx - 1.05, ry - 0.85, r"$\vec{F}_{\mathrm{тяж}}$", fontsize=11.5, color="#1B2A4A", fontweight="bold")
 
-    f_g_end = np.array([rx, ry]) - 1.15 * er
-    ax.annotate("", xy=f_g_end, xytext=(rx, ry), arrowprops=dict(arrowstyle="-|>", lw=2.4, color=C_KSP, mutation_scale=15))
-    ax.text(f_g_end[0] + 0.14, ry - 0.56, r"$\vec{F}_{\mathrm{тяж}} = -m\frac{\mu_K}{r^3}\vec{r}$", fontsize=11.5, color=C_KSP, fontweight="bold", ha="left", va="bottom")
-
-    ax.set_xlim(-0.75, 4.35)
-    ax.set_ylim(-0.55, 5.35)
-    ax.set_title("Расчётная схема сил в декартовой инерциальной системе отсчёта $(x, y)$", pad=10)
-    plt.tight_layout()
-    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    ax.set_xlim(-0.55, 5.45)
+    ax.set_ylim(-0.55, 4.65)
+    ax.set_title("Расчётная схема сил в декартовой системе отсчёта $(x, y)$", pad=8)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=300, facecolor="#FFFFFF")
     plt.close(fig)
 
 
@@ -201,39 +193,37 @@ def plot_transfer(out_path: pathlib.Path, bal: dict) -> None:
     ax.set_xlim(-6.8, 15.2)
     ax.set_ylim(-6.2, 7.2)
     ax.legend(loc="upper left")
-    ax.set_title("Баллистическая схема перелёта к Муне (метод склеенных конических сечений)", pad=10)
+    ax.set_title("Баллистическая схема перелёта к Муне", pad=10)
     plt.tight_layout()
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
 def plot_euler_conv(out_path: pathlib.Path, conv: dict) -> None:
-    """3) Сходимость явного метода Эйлера O(dt) и время работы программы."""
+    """3) Сходимость явного метода Эйлера O(dt) по шагу интегрирования."""
     rows = conv["rows"]
     dts = np.array([r["dt_s"] for r in rows[:-1]])
     errs = np.array([r["err_h_m"] for r in rows[:-1]])
-    dts_all = np.array([r["dt_s"] for r in rows])
-    rt_all = np.array([r["runtime_ms"] for r in rows])
-    rt_05 = next(r["runtime_ms"] for r in rows if abs(r["dt_s"] - 0.05) < 1e-6)
+    row_05 = next(r for r in rows if abs(r["dt_s"] - 0.05) < 1e-6)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.9), dpi=300)
-    ax1.loglog(dts, errs, "o-", color=C_MOD, lw=2.2, ms=6.5, label="Ошибка высоты $|h - h_{\\mathrm{эт}}|$")
-    ax1.loglog(dts, errs[0] * (dts / dts[0]), "--", color=C_MUTED, lw=1.6, label=r"Эталонный наклон $\propto \Delta t^1$")
-    ax1.axvline(0.05, color=C_AUX, ls=":", lw=2.0, label=r"Рабочий шаг $\Delta t = 0{,}05$ с")
-    ax1.set_title("Точность по высоте (эталон $\\Delta t = 0{,}001$ с)")
-    ax1.set_xlabel("Шаг интегрирования $\\Delta t$, с")
-    ax1.set_ylabel("Ошибка высоты на $t_1 = 77{,}25$ с, м")
-    ax1.legend(loc="lower right")
-
-    ax2.loglog(dts_all, rt_all, "s-", color=C_KSP, lw=2.2, ms=6.0, label="Медиана времени (7 прогонов)")
-    ax2.axvline(0.05, color=C_AUX, ls=":", lw=2.0, label=f"Шаг 0,05 с ({fmt_ru(rt_05, 2)} мс)")
-    ax2.set_title("Время расчёта участка 1-й ступени")
-    ax2.set_xlabel("Шаг интегрирования $\\Delta t$, с")
-    ax2.set_ylabel("Время выполнения, мс")
-    ax2.legend(loc="upper right")
-
-    fig.suptitle("Верификация явного метода Эйлера: порядок сходимости и быстродействие", fontsize=13.5, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    fig, ax = plt.subplots(figsize=(7.6, 4.8), dpi=300)
+    ax.loglog(dts, errs, "o-", color=C_MOD, lw=2.2, ms=6.5, label="Ошибка высоты $|h - h_{\\mathrm{эт}}|$")
+    ax.loglog(dts, errs[0] * (dts / dts[0]), "--", color=C_MUTED, lw=1.6, label=r"Эталонный наклон $\propto \Delta t^1$")
+    ax.axvline(0.05, color=C_AUX, ls=":", lw=2.0, label=r"Рабочий шаг $\Delta t = 0{,}05$ с")
+    ax.annotate(
+        f"{fmt_ru(row_05['err_h_m'], 1)} м ({fmt_ru(row_05['err_h_pct'], 2)} %)",
+        xy=(0.05, row_05["err_h_m"]),
+        xytext=(0.075, row_05["err_h_m"] * 0.55),
+        arrowprops=dict(arrowstyle="->", color=C_AUX, lw=1.3),
+        fontsize=10.5,
+        color="#222222",
+        fontweight="bold",
+    )
+    ax.set_title("Сходимость явного метода Эйлера (эталон $\\Delta t = 0{,}001$ с)")
+    ax.set_xlabel("Шаг интегрирования $\\Delta t$, с")
+    ax.set_ylabel("Ошибка высоты на $t_1 = 77{,}25$ с, м")
+    ax.legend(loc="lower right")
+    plt.tight_layout()
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
@@ -293,7 +283,7 @@ def plot_mass_thrust(out_path: pathlib.Path, sim: dict, df_ksp: pd.DataFrame) ->
 
 
 def plot_atmo_drag(out_path: pathlib.Path, sim: dict, df_ksp: pd.DataFrame, metrics: dict) -> None:
-    """6) Барометрическая плотность rho(h) и аэродинамическое сопротивление F_аэро(t)."""
+    """6) Экспоненциальная плотность rho(h) и аэродинамическое сопротивление F_аэро(t)."""
     tk, tm = df_ksp["time_s"].to_numpy(), sim["t"]
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.9), dpi=300)
 
@@ -308,7 +298,7 @@ def plot_atmo_drag(out_path: pathlib.Path, sim: dict, df_ksp: pd.DataFrame, metr
     ax1.set_xlim(0, 45)
     ax1.legend(loc="upper right")
 
-    ax2.plot(tk, df_ksp["drag_n"] / 1000.0, color=C_KSP, lw=2.2, label="KSP (волновой кризис)")
+    ax2.plot(tk, df_ksp["drag_n"] / 1000.0, color=C_KSP, lw=2.2, label="KSP (телеметрия)")
     ax2.plot(tm, sim["drag"] / 1000.0, color=C_MOD, lw=2.2, ls="--", label="Модель ($C_d = 0{,}50$)")
     idx_q = int(np.argmax(df_ksp["drag_n"].values))
     ax2.annotate(
